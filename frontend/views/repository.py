@@ -6,7 +6,7 @@ import requests
 # 1. API CONFIGURATION
 # ==========================================================
 
-API_BASE = "http://127.0.0.1:8000"
+API_BASE ="https://codeinsight-backend-zgu1.onrender.com"
 
 API_URL = f"{API_BASE}/analyze/github"
 
