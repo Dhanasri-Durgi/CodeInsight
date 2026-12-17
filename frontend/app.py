@@ -1,4 +1,3 @@
-
 import io
 import zipfile
 from datetime import date
@@ -69,7 +68,7 @@ DEFAULT_STATE = {
     "upload_results": {},
     "paste_result": None,
     "paste_ai_results": {},
-    "current_page": "Analyze Code"
+    "current_page": "Home"
 }
 
 for key, value in DEFAULT_STATE.items():
@@ -85,13 +84,14 @@ st.markdown("""
 <style>
 
 :root {
-    --navy: #1B2A57;
-    --purple: #6D28D9;
-    --purple-dark: #5B21B6;
-    --text: #1F2937;
-    --muted: #6B7280;
-    --border: #E2E5EC;
-    --surface: #F5F6F9;
+    --navy: #0F2A3D;
+    --accent: #0D9488;
+    --accent-dark: #0F766E;
+    --accent-soft: #E6F6F4;
+    --text: #1E293B;
+    --muted: #64748B;
+    --border: #DCE7E6;
+    --surface: #F3F8F8;
 }
 
 html, body, [class*="css"], .stApp {
@@ -100,7 +100,9 @@ html, body, [class*="css"], .stApp {
 }
 
 .stApp {
-    background-color: #FFFFFF;
+    background:
+        radial-gradient(900px 420px at 50% -80px, #D9F2EE 0%, rgba(217, 242, 238, 0) 70%),
+        #FFFFFF;
 }
 
 #MainMenu,
@@ -147,7 +149,7 @@ h1, h2, h3, h4, h5 {
     width: 16px;
     height: 16px;
     border-radius: 4px;
-    background: var(--purple);
+    background: linear-gradient(135deg, #0D9488, #14B8A6);
 }
 
 .nav-rule {
@@ -174,12 +176,38 @@ h1, h2, h3, h4, h5 {
 
 [data-testid="stHorizontalBlock"]:has(.brand) button[kind="primary"] {
     color: var(--navy);
-    border-bottom: 2px solid var(--purple);
+    border-bottom: 2px solid var(--accent);
 }
 
 [data-testid="stHorizontalBlock"]:has(.brand) button[kind="primary"]:hover {
     background-color: transparent;
-    color: var(--purple);
+    color: var(--accent);
+}
+
+/* ---------- Home hero ---------- */
+
+.hero {
+    text-align: center;
+    padding: 110px 0 28px 0;
+}
+
+.hero h1 {
+    font-size: 3.6rem;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    margin-bottom: 18px;
+    background: linear-gradient(90deg, #0F2A3D 0%, #0D9488 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent !important;
+}
+
+.hero p {
+    color: var(--muted);
+    font-size: 1.15rem;
+    line-height: 1.6;
+    margin: 0 auto;
+    max-width: 620px;
 }
 
 /* ---------- Page headers ---------- */
@@ -312,7 +340,7 @@ h1, h2, h3, h4, h5 {
 
 .footer-bottom {
     border-top: 1px solid var(--border);
-    margin-top: 24px;
+    margin-top: 72px;
     padding: 14px 0 4px 0;
     color: var(--muted);
     font-size: 0.85rem;
@@ -338,8 +366,8 @@ h1, h2, h3, h4, h5 {
 
 button[kind="primary"],
 .stDownloadButton button {
-    background-color: var(--purple);
-    border: 1px solid var(--purple);
+    background-color: var(--accent);
+    border: 1px solid var(--accent);
     color: #FFFFFF;
     font-weight: 500;
     border-radius: 6px;
@@ -347,8 +375,8 @@ button[kind="primary"],
 
 button[kind="primary"]:hover,
 .stDownloadButton button:hover {
-    background-color: var(--purple-dark);
-    border-color: var(--purple-dark);
+    background-color: var(--accent-dark);
+    border-color: var(--accent-dark);
     color: #FFFFFF;
 }
 
@@ -360,8 +388,8 @@ button[kind="secondary"] {
 }
 
 button[kind="secondary"]:hover {
-    border-color: var(--purple);
-    color: var(--purple);
+    border-color: var(--accent);
+    color: var(--accent);
 }
 
 /* ---------- Tabs ---------- */
@@ -383,11 +411,11 @@ button[kind="secondary"]:hover {
 }
 
 .stTabs [aria-selected="true"] {
-    color: var(--purple);
+    color: var(--accent);
 }
 
 .stTabs [data-baseweb="tab-highlight"] {
-    background-color: var(--purple);
+    background-color: var(--accent);
 }
 
 .stTabs [data-baseweb="tab-panel"] {
@@ -431,8 +459,8 @@ button[kind="secondary"]:hover {
 [data-baseweb="input"]:focus-within,
 [data-baseweb="textarea"]:focus-within,
 [data-baseweb="select"] > div:focus-within {
-    border-color: var(--purple) !important;
-    box-shadow: 0 0 0 2px rgba(109, 40, 217, 0.15);
+    border-color: var(--accent) !important;
+    box-shadow: 0 0 0 2px rgba(13, 148, 136, 0.20);
 }
 
 .stTextArea textarea {
@@ -445,12 +473,12 @@ button[kind="secondary"]:hover {
 
 [data-testid="stFileUploaderDropzone"] {
     background: var(--surface);
-    border: 1.5px dashed #C9CEDB;
+    border: 1.5px dashed #A9CFCB;
     border-radius: 10px;
 }
 
 [data-testid="stFileUploaderDropzone"]:hover {
-    border-color: var(--purple);
+    border-color: var(--accent);
 }
 
 [data-testid="stFileUploaderDropzone"] small {
@@ -598,6 +626,14 @@ button[kind="secondary"]:hover {
         grid-template-columns: 1fr;
         gap: 20px;
     }
+
+    .hero {
+        padding-top: 60px;
+    }
+
+    .hero h1 {
+        font-size: 2.4rem;
+    }
 }
 
 </style>
@@ -628,7 +664,7 @@ def display_results(data, key_prefix):
 
     ast_result = data.get("ast_analysis") if python_file else None
     bug_result = data.get("bug_analysis")
-    
+
     meta = pill(language)
 
     if ast_result:
@@ -881,10 +917,6 @@ def display_results(data, key_prefix):
     # Complexity of the code action button.
     # Raw analysis response is intentionally removed.
 
-    # Complexity is displayed only through the
-    # Complexity of the code action button.
-    # Raw analysis response is intentionally removed.
-
 
 # ==========================================================
 # ZIP FILE HANDLING
@@ -1059,7 +1091,7 @@ def render_file_analysis(
 # NAVIGATION
 # ==========================================================
 
-PAGES = ["Analyze Code", "About"]
+PAGES = ["Home", "About"]
 
 
 def go_to(page_name):
@@ -1068,7 +1100,7 @@ def go_to(page_name):
 
 def render_navbar():
 
-    columns = st.columns([5, 1.5, 1.1])
+    columns = st.columns([6, 1, 1])
 
     with columns[0]:
 
@@ -1084,8 +1116,13 @@ def render_navbar():
 
         with column:
 
+            current = st.session_state["current_page"]
+
+            # The Analyze Code page is reached from Home, so keep
+            # Home highlighted while the person is on it.
             is_current = (
-                st.session_state["current_page"] == page_name
+                current == page_name
+                or (page_name == "Home" and current == "Analyze Code")
             )
 
             st.button(
@@ -1237,6 +1274,35 @@ INPUT_METHODS = [
 
 
 # ==========================================================
+# PAGE: HOME
+# ==========================================================
+
+def render_home():
+
+    st.markdown("""
+<div class="hero">
+<h1>CodeInsight</h1>
+<p>Analyze source code in multiple programming languages and
+understand its structure, quality, and complexity.<br>
+Get clear explanations and optimized versions of your code
+in one place.</p>
+</div>
+""", unsafe_allow_html=True)
+
+    _, center, _ = st.columns([2, 1.2, 2])
+
+    with center:
+        st.button(
+            "Analyze code",
+            key="home_start",
+            type="primary",
+            on_click=go_to,
+            args=("Analyze Code",),
+            **BUTTON_FULL
+        )
+
+
+# ==========================================================
 # PAGE: ABOUT
 # ==========================================================
 
@@ -1362,15 +1428,6 @@ AI-powered insights.</p>
 # ==========================================================
 
 def render_analyze():
-
-    st.markdown("""
-<div class="page-header">
-<h1>Analyze Code</h1>
-<p>Analyze source code from multiple programming languages.
-Understand your code, estimate complexity, and explore possible
-optimizations.</p>
-</div>
-""", unsafe_allow_html=True)
 
     tab1, tab2, tab3 = st.tabs([
         "GitHub repository",
@@ -1696,20 +1753,6 @@ optimizations.</p>
 def render_footer():
 
     st.markdown(
-        '<div class="site-footer">'
-        '<div><h5>CodeInsight</h5>'
-        '<p>Understand your code, estimate its complexity, and explore '
-        'improvements in any supported language.</p></div>'
-        '<div><h5>Analysis</h5>'
-        '<p>Code structure<br>Code quality<br>Complexity estimates<br>'
-        'Explanation and optimization</p></div>'
-        '<div><h5>Input</h5>'
-        '<p>GitHub repositories<br>Source files<br>ZIP archives<br>'
-        'Pasted code</p></div>'
-        '<div><h5>Built with</h5>'
-        '<p>Streamlit<br>FastAPI<br>Python AST and Ruff<br>'
-        'Google Gemini</p></div>'
-        '</div>'
         f'<div class="footer-bottom"><span>{date.today().year} '
         'CodeInsight</span>'
         '<span>Your code is analyzed as text and never executed.</span>'
@@ -1726,9 +1769,11 @@ render_navbar()
 
 current_page = st.session_state["current_page"]
 
-if current_page == "About":
+if current_page == "Home":
+    render_home()
+elif current_page == "About":
     render_about()
+    render_footer()
 else:
     render_analyze()
-
-render_footer()
+    render_footer()
