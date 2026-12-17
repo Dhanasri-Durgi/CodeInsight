@@ -1,44 +1,51 @@
-import streamlit as st
+
+"""
+GitHub repository view for CodeInsight.
+
+Public names used by app.py:
+    analyze_repository
+    display_repository_results
+    display_structure_details
+"""
+
 import requests
+import streamlit as st
+
+from views.ai_panel import (
+    BUTTON_FULL,
+    GITHUB_URL,
+    WAKE_MESSAGE,
+    _headers,
+    display_ai_buttons,
+    pill,
+    report_heading,
+    TABLE_FULL,
+)
+
+from views.language_tools import highlight_language, is_python
 
 
 # ==========================================================
-# 1. API CONFIGURATION
-# ==========================================================
-
-API_BASE ="https://codeinsight-backend-zgu1.onrender.com"
-
-API_URL = f"{API_BASE}/analyze/github"
-
-EXPLAIN_API_URL = f"{API_BASE}/ai/explain"
-
-OPTIMIZE_API_URL = f"{API_BASE}/ai/optimize"
-
-
-# ==========================================================
-# 2. SESSION STATE INITIALIZATION
+# SESSION STATE
 # ==========================================================
 
 def initialize_repository_state():
 
-    if "repository_data" not in st.session_state:
-        st.session_state["repository_data"] = None
+    defaults = {
+        "repository_data": None,
+        "repository_url": "",
+        "selected_repository_file": None,
+        "ai_results_by_file": {},
+        "_current_repository_url": None,
+    }
 
-    if "repository_url" not in st.session_state:
-        st.session_state["repository_url"] = ""
-
-    if "selected_repository_file" not in st.session_state:
-        st.session_state["selected_repository_file"] = None
-
-    if "ai_results_by_file" not in st.session_state:
-        st.session_state["ai_results_by_file"] = {}
-
-    if "_current_repository_name" not in st.session_state:
-        st.session_state["_current_repository_name"] = None
+    for key, value in defaults.items():
+        if key not in st.session_state:
+            st.session_state[key] = value
 
 
 # ==========================================================
-# 3. GITHUB REPOSITORY ANALYSIS API
+# GITHUB REPOSITORY ANALYSIS API
 # ==========================================================
 
 def analyze_repository(repo_url):
@@ -46,430 +53,64 @@ def analyze_repository(repo_url):
     initialize_repository_state()
 
     try:
-
         response = requests.post(
-            API_URL,
+            GITHUB_URL,
             json={"repo_url": repo_url},
+            headers=_headers(),
             timeout=300
         )
 
-        if response.status_code == 200:
-
-            # A new analysis starts with a clean file selection
-            # and no AI results from a previous repository.
-
-            st.session_state["repository_url"] = repo_url
-            st.session_state["selected_repository_file"] = None
-            st.session_state["ai_results_by_file"] = {}
-            st.session_state["_current_repository_name"] = None
-
-            return response.json()
-
-        try:
-            error_data = response.json()
-
-            error_message = error_data.get(
-                "detail",
-                "Unable to analyze repository."
-            )
-
-        except ValueError:
-            error_message = response.text
-
-        st.error(
-            f"Repository analysis failed: {error_message}"
-        )
-
-        return None
-
     except requests.exceptions.Timeout:
-
         st.error(
-            "Repository analysis timed out. "
-            "Please try again."
+            "Repository analysis timed out. Please try again."
         )
-
         return None
 
     except requests.exceptions.ConnectionError:
-
-        st.error(
-            "Cannot connect to the backend. "
-            "Please make sure FastAPI is running."
-        )
-
+        st.error(WAKE_MESSAGE)
         return None
 
     except requests.exceptions.RequestException as error:
-
         st.error(f"Request error: {error}")
-
         return None
 
+    if response.status_code == 200:
 
-# ==========================================================
-# 4. GEMINI AI API HELPER
-# ==========================================================
+        try:
+            result = response.json()
+        except ValueError:
+            st.error("The backend returned an invalid response.")
+            return None
 
-def call_ai_api(url, source_code, timeout=180):
+        st.session_state["repository_url"] = repo_url
+        st.session_state["selected_repository_file"] = None
+        st.session_state["ai_results_by_file"] = {}
+        st.session_state["_current_repository_url"] = repo_url
 
-    if not source_code or not source_code.strip():
+        return result
 
-        st.warning("Source code is empty.")
-
+    if response.status_code in (502, 503, 504):
+        st.error(WAKE_MESSAGE)
         return None
 
     try:
-
-        response = requests.post(
-            url,
-            json={"code": source_code},
-            timeout=timeout
+        message = response.json().get(
+            "detail",
+            "Unable to analyze repository."
         )
+    except ValueError:
+        message = response.text
 
-        if response.status_code == 200:
-            return response.json()
+    st.error(f"Repository analysis failed: {message}")
 
-        try:
-            error_data = response.json()
-
-            error_message = error_data.get(
-                "detail",
-                "Analysis failed."
-            )
-
-        except ValueError:
-            error_message = response.text
-
-        st.error(error_message)
-
-        return None
-
-    except requests.exceptions.Timeout:
-
-        st.error(
-            "Gemini request timed out. Please try again."
-        )
-
-        return None
-
-    except requests.exceptions.ConnectionError:
-
-        st.error(
-            "Cannot connect to the backend. "
-            "Please check whether FastAPI is running."
-        )
-
-        return None
-
-    except requests.exceptions.RequestException as error:
-
-        st.error(f"Request error: {error}")
-
-        return None
+    return None
 
 
 # ==========================================================
-# 5. SMALL DISPLAY HELPERS
-# ==========================================================
-
-def display_items(items):
-    """Show a list, dict, or plain value as bullet points."""
-
-    if not items:
-        return
-
-    if isinstance(items, list):
-
-        for item in items:
-            st.markdown(f"- {item}")
-
-    elif isinstance(items, dict):
-
-        for name, value in items.items():
-            st.markdown(f"- **{name}:** {value}")
-
-    else:
-
-        st.write(items)
-
-
-# ==========================================================
-# 6. DISPLAY COMPLEXITY ANALYSIS
-# ==========================================================
-
-def display_complexity_results(complexity):
-
-    st.subheader("Time and Space Complexity (Estimate)")
-
-    st.markdown(
-        '<div class="note">These values are theoretical estimates '
-        'generated by Gemini from reading the code. They are not '
-        'measured runtime or memory benchmarks.</div>',
-        unsafe_allow_html=True
-    )
-
-    if not complexity:
-
-        st.info("Complexity analysis is not available.")
-
-        return
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "Time complexity",
-        complexity.get("time_complexity", "N/A")
-    )
-
-    col2.metric(
-        "Space complexity",
-        complexity.get("space_complexity", "N/A")
-    )
-
-    col3.metric(
-        "Confidence",
-        complexity.get("confidence", "N/A")
-    )
-
-    function_rows = complexity.get("function_complexities") or []
-
-    if function_rows:
-
-        st.markdown("#### Complexity by function")
-
-        st.dataframe(
-            [
-                {
-                    "Function": row.get("name", ""),
-                    "Time": row.get("time_complexity", ""),
-                    "Space": row.get("space_complexity", "")
-                }
-                for row in function_rows
-            ],
-            use_container_width=True
-        )
-
-    st.markdown("#### Time complexity explanation")
-
-    st.write(
-        complexity.get(
-            "time_explanation",
-            "No time complexity explanation available."
-        )
-    )
-
-    st.markdown("#### Space complexity explanation")
-
-    st.write(
-        complexity.get(
-            "space_explanation",
-            "No space complexity explanation available."
-        )
-    )
-
-    if complexity.get("analysis_details"):
-
-        st.markdown("#### Detailed analysis")
-        display_items(complexity["analysis_details"])
-
-    if complexity.get("assumptions"):
-
-        st.markdown("#### Assumptions")
-        display_items(complexity["assumptions"])
-
-    if complexity.get("improvements"):
-
-        st.markdown("#### Possible improvements")
-        display_items(complexity["improvements"])
-
-
-# ==========================================================
-# 7. DISPLAY GEMINI CODE EXPLANATION
-# ==========================================================
-
-def display_explanation(explanation):
-
-    st.subheader("Code Explanation")
-
-    if isinstance(explanation, dict):
-        explanation = explanation.get("explanation", explanation)
-
-    if isinstance(explanation, dict):
-        st.json(explanation)
-
-    else:
-        st.markdown(str(explanation))
-
-
-# ==========================================================
-# 8. DISPLAY GEMINI CODE OPTIMIZATION
-# ==========================================================
-
-def display_optimization(optimization, original_code, file_name, file_key):
-
-    st.subheader("Code Optimization")
-
-    if not optimization:
-
-        st.info("No optimization result available.")
-
-        return
-
-    if not isinstance(optimization, dict):
-
-        st.write(optimization)
-
-        return
-
-    optimized_code = optimization.get("optimized_code", "")
-
-    summary = optimization.get("summary") or optimization.get(
-        "explanation"
-    )
-
-    st.markdown("#### Summary")
-
-    st.write(summary or "No summary available.")
-
-    st.markdown("#### Improvements made")
-
-    changes = optimization.get("changes") or []
-
-    if changes:
-        display_items(changes)
-
-    else:
-        st.info("No specific improvements were reported.")
-
-    st.markdown("#### Original and optimized code")
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-
-        st.markdown("**Original code**")
-        st.code(original_code, language="python")
-
-    with col2:
-
-        st.markdown("**Optimized code**")
-        st.code(optimized_code, language="python")
-
-    base_name = file_name.split("/")[-1]
-
-    if not base_name.endswith(".py"):
-        base_name = f"{base_name}.py"
-
-    st.download_button(
-        label="Download optimized code",
-        data=optimized_code,
-        file_name=f"optimized_{base_name}",
-        mime="text/x-python",
-        key=f"download_{file_key}",
-        type="primary"
-    )
-
-    st.warning(
-        "Generated code has not been executed or tested. "
-        "Review and test it before using it. "
-        "Your original source code remains unchanged."
-    )
-
-
-# ==========================================================
-# 9. AI ASSISTANT FOR SELECTED FILE
-# ==========================================================
-
-def display_file_ai_results(file_key, file_name, source_code):
-
-    initialize_repository_state()
-
-    ai_results = st.session_state[
-        "ai_results_by_file"
-    ].get(file_key, {})
-
-    st.subheader("Code Assistant")
-
-    st.write(
-        "Understand your code and explore possible "
-        "improvements using Gemini."
-    )
-
-    explain_col, optimize_col = st.columns(2)
-
-    with explain_col:
-
-        if st.button(
-            "Explain Code",
-            key=f"explain_{file_key}",
-            use_container_width=True,
-            type="primary"
-        ):
-
-            with st.spinner("Preparing the explanation..."):
-
-                result = call_ai_api(
-                    EXPLAIN_API_URL,
-                    source_code
-                )
-
-            if result is not None:
-
-                ai_results["explanation"] = result
-
-                st.session_state[
-                    "ai_results_by_file"
-                ][file_key] = ai_results
-
-    with optimize_col:
-
-        if st.button(
-            "Optimize Code",
-            key=f"optimize_{file_key}",
-            use_container_width=True,
-            type="primary"
-        ):
-
-            with st.spinner("Preparing the optimized code..."):
-
-                result = call_ai_api(
-                    OPTIMIZE_API_URL,
-                    source_code
-                )
-
-            if result is not None:
-
-                ai_results["optimization"] = result
-
-                st.session_state[
-                    "ai_results_by_file"
-                ][file_key] = ai_results
-
-    if ai_results.get("explanation"):
-
-        st.divider()
-
-        display_explanation(ai_results["explanation"])
-
-    if ai_results.get("optimization"):
-
-        st.divider()
-
-        display_optimization(
-            ai_results["optimization"],
-            source_code,
-            file_name,
-            file_key
-        )
-
-
-# ==========================================================
-# 10. DISPLAY AST AND RUFF ANALYSIS
+# AST STRUCTURE DISPLAY
 # ==========================================================
 
 def docstring_label(value):
-    """Convert a has_docstring value to Yes, No, or blank if unknown."""
 
     if value is True:
         return "Yes"
@@ -481,7 +122,9 @@ def docstring_label(value):
 
 
 def display_structure_details(ast_results):
-    """Show the functions, classes and imports found by the AST analysis."""
+
+    if not isinstance(ast_results, dict):
+        return
 
     functions = ast_results.get("functions") or []
     classes = ast_results.get("classes") or []
@@ -490,7 +133,10 @@ def display_structure_details(ast_results):
     if not (functions or classes or imports):
         return
 
-    with st.expander("View functions, classes and imports"):
+    with st.expander(
+        "View functions, classes and imports",
+        expanded=False
+    ):
 
         if functions:
 
@@ -511,8 +157,9 @@ def display_structure_details(ast_results):
                         )
                     }
                     for item in functions
+                    if isinstance(item, dict)
                 ],
-                use_container_width=True
+                **TABLE_FULL
             )
 
         if classes:
@@ -532,8 +179,9 @@ def display_structure_details(ast_results):
                         )
                     }
                     for item in classes
+                    if isinstance(item, dict)
                 ],
-                use_container_width=True
+                **TABLE_FULL
             )
 
         if imports:
@@ -541,333 +189,589 @@ def display_structure_details(ast_results):
             st.markdown("**Imports**")
 
             st.dataframe(
-                [{"Module": name} for name in imports],
-                use_container_width=True
+                [
+                    {"Module": name}
+                    for name in imports
+                ],
+                **TABLE_FULL
             )
-
-
-def display_static_analysis(selected_data):
-
-    # ------------------------------------------------------
-    # AST STRUCTURE
-    # ------------------------------------------------------
-
-    ast_results = selected_data.get("ast_analysis")
-
-    if ast_results:
-
-        st.subheader("Code Structure")
-
-        if ast_results.get("valid_syntax", True) is False:
-
-            error = ast_results.get("syntax_error") or {}
-
-            st.write(
-                f"**Error:** {error.get('message', 'Unknown error')}"
-            )
-
-            st.write(f"**Line:** {error.get('line') or 'N/A'}")
-
-            st.write(f"**Column:** {error.get('column') or 'N/A'}")
-
-        else:
-
-            col1, col2, col3, col4 = st.columns(4)
-
-            col1.metric(
-                "Total lines",
-                ast_results.get("total_lines", 0)
-            )
-
-            col2.metric(
-                "Functions and methods",
-                ast_results.get("function_count", 0)
-            )
-
-            col3.metric(
-                "Classes",
-                ast_results.get("class_count", 0)
-            )
-
-            col4.metric(
-                "Imports",
-                ast_results.get("import_count", 0)
-            )
-
-            display_structure_details(ast_results)
-
-    # ------------------------------------------------------
-    # RUFF CODE QUALITY
-    # ------------------------------------------------------
-
-    bug_results = selected_data.get("bug_analysis")
-
-    if bug_results:
-
-        st.divider()
-
-        st.subheader("Code Quality (Ruff)")
-
-        if bug_results.get("error"):
-
-            st.error(bug_results["error"])
-
-            return
-
-        st.metric(
-            "Total issues detected",
-            bug_results.get("total_issues", 0)
-        )
-
-        issues = bug_results.get("issues")
-
-        if issues:
-
-            if isinstance(issues, list):
-
-                st.dataframe(
-                    issues,
-                    use_container_width=True
-                )
-
-            else:
-
-                st.write(issues)
-
-        else:
-
-            st.success("No Ruff issues detected.")
 
 
 # ==========================================================
-# 11. DISPLAY REPOSITORY SUMMARY
+# COMMON BUG DETECTION DISPLAY
+# ==========================================================
+
+def display_bug_analysis(bug_results, language):
+
+    if is_python(language):
+
+        report_heading(
+            "Code quality and bug detection",
+            "Python code quality checks using Ruff."
+        )
+
+    else:
+
+        report_heading(
+            "Bug detection",
+            f"Potential programming issues identified in {language} code."
+        )
+
+    if bug_results is None:
+
+        st.info(
+            "Bug detection results are not available for this file."
+        )
+        return
+
+    if not isinstance(bug_results, dict):
+
+        st.warning(
+            "The bug detection response has an unexpected format."
+        )
+        return
+
+    if bug_results.get("error"):
+
+        st.error(
+            f"Bug detection failed: {bug_results.get('error')}"
+        )
+        return
+
+    issues = bug_results.get("issues")
+
+    if not isinstance(issues, list):
+
+        st.warning(
+            "The backend did not return a valid issue list."
+        )
+        return
+
+    valid_issues = [
+        issue
+        for issue in issues
+        if isinstance(issue, dict)
+    ]
+
+    # Calculate count from actual issue records.
+    total_issues = len(valid_issues)
+
+    st.metric(
+        "Total issues detected",
+        total_issues
+    )
+
+    summary = bug_results.get("summary")
+
+    if summary:
+        st.write(summary)
+
+    if not valid_issues:
+
+        st.success(
+            "No code issues were detected."
+        )
+        return
+
+    # Issues overview table.
+
+    table_rows = []
+
+    for issue in valid_issues:
+
+        table_rows.append({
+
+            "Issue": issue.get(
+                "code",
+                issue.get("id", "N/A")
+            ),
+
+            "Category": issue.get(
+                "category",
+                issue.get("type", "General")
+            ),
+
+            "Severity": issue.get(
+                "severity",
+                "Unknown"
+            ),
+
+            "Line": issue.get(
+                "line",
+                issue.get("line_number", "N/A")
+            ),
+
+            "Confidence": issue.get(
+                "confidence",
+                "N/A"
+            ),
+
+            "Description": issue.get(
+                "message",
+                issue.get(
+                    "description",
+                    "No description available."
+                )
+            )
+        })
+
+    st.dataframe(
+        table_rows,
+        **TABLE_FULL
+    )
+
+    # Detailed issue explanations.
+
+    report_heading("Issue details")
+
+    for index, issue in enumerate(valid_issues, start=1):
+
+        message = issue.get(
+            "message",
+            issue.get(
+                "description",
+                f"Potential issue {index}"
+            )
+        )
+
+        line = issue.get(
+            "line",
+            issue.get("line_number", "N/A")
+        )
+
+        severity = issue.get(
+            "severity",
+            "Unknown"
+        )
+
+        with st.expander(
+            f"{index}. {message} "
+            f"(Line {line} | {severity})",
+            expanded=False
+        ):
+
+            category = issue.get(
+                "category",
+                issue.get("type")
+            )
+
+            confidence = issue.get("confidence")
+
+            if category:
+                st.write(f"**Category:** {category}")
+
+            st.write(f"**Severity:** {severity}")
+            st.write(f"**Line:** {line}")
+
+            if confidence:
+                st.write(
+                    f"**Confidence:** {confidence}"
+                )
+
+            explanation = issue.get("explanation")
+
+            if explanation:
+                st.write("**Explanation**")
+                st.write(explanation)
+
+            suggestion = issue.get(
+                "suggestion",
+                issue.get("recommended_fix")
+            )
+
+            if suggestion:
+                st.write("**Suggested correction**")
+                st.write(suggestion)
+
+
+# ==========================================================
+# PYTHON STATIC ANALYSIS
+# ==========================================================
+
+def display_static_analysis(selected_data):
+
+    ast_results = selected_data.get("ast_analysis")
+
+    if not isinstance(ast_results, dict):
+        return
+
+    report_heading("Code structure")
+
+    if ast_results.get("valid_syntax", True) is False:
+
+        error = ast_results.get("syntax_error") or {}
+
+        st.error(
+            f"Error: {error.get('message', 'Unknown error')}"
+        )
+
+        st.write(
+            f"Line: {error.get('line') or 'N/A'}"
+        )
+
+        st.write(
+            f"Column: {error.get('column') or 'N/A'}"
+        )
+
+    else:
+
+        col1, col2, col3, col4 = st.columns(4)
+
+        col1.metric(
+            "Total lines",
+            ast_results.get("total_lines", 0)
+        )
+
+        col2.metric(
+            "Functions and methods",
+            ast_results.get("function_count", 0)
+        )
+
+        col3.metric(
+            "Classes",
+            ast_results.get("class_count", 0)
+        )
+
+        col4.metric(
+            "Imports",
+            ast_results.get("import_count", 0)
+        )
+
+        display_structure_details(ast_results)
+
+
+# ==========================================================
+# REPOSITORY SUMMARY
 # ==========================================================
 
 def display_repository_summary(data):
 
-    repository = data.get("repository", {})
+    repository = data.get("repository") or {}
+    summary = data.get("repository_summary") or {}
 
-    summary = data.get("repository_summary", {})
-
-    st.header("Repository Overview")
-
-    st.markdown(
-        f"### {repository.get('name', 'Unknown Repository')}"
+    report_heading(
+        repository.get("name") or "Repository",
+        repository.get("description") or "",
+        meta=pill(
+            f"Branch: {repository.get('default_branch', 'N/A')}"
+        ),
+        level=2
     )
 
-    description = repository.get("description")
-
-    if description:
-
-        st.write(description)
-
-    st.write(
-        f"**Default branch:** "
-        f"{repository.get('default_branch', 'N/A')}"
-    )
-
-    st.divider()
-
-    st.subheader("Repository Statistics")
-
-    col1, col2, col3 = st.columns(3)
+    col1, col2, col3, col4, col5 = st.columns(5)
 
     col1.metric(
-        "Python files found",
-        summary.get("total_python_files_found", 0)
+        "Files analyzed",
+        summary.get("total_files_analyzed", 0)
     )
 
     col2.metric(
-        "Files analyzed",
-        summary.get("files_analyzed", 0)
+        "Python files",
+        summary.get("total_python_files_found", 0)
     )
 
     col3.metric(
-        "Valid files",
-        summary.get("valid_files", 0)
+        "Python syntax errors",
+        summary.get("invalid_python_files", 0)
     )
-
-    col4, col5, col6 = st.columns(3)
 
     col4.metric(
-        "Invalid files",
-        summary.get("invalid_files", 0)
-    )
-
-    col5.metric(
-        "Ruff issues",
+        "Total bug issues",
         summary.get("total_bug_issues", 0)
     )
 
-    col6.metric(
-        "Complexity analyses completed",
+    col5.metric(
+        "Complexity analyses",
         summary.get("complexity_files_analyzed", 0)
     )
 
-    failed_complexity = summary.get("complexity_files_failed", 0)
+    # Complexity status.
 
-    if failed_complexity > 0:
+    not_applicable = summary.get(
+        "complexity_not_applicable_files",
+        0
+    )
+
+    if not_applicable > 0:
+
+        st.info(
+            f"Complexity analysis is not applicable "
+            f"to {not_applicable} file(s), such as "
+            "HTML, CSS and configuration files."
+        )
+
+    complexity_failed = summary.get(
+        "complexity_files_failed",
+        0
+    )
+
+    if complexity_failed > 0:
 
         st.warning(
-            f"Gemini complexity analysis failed for "
-            f"{failed_complexity} file(s)."
+            f"Complexity analysis failed for "
+            f"{complexity_failed} file(s)."
+        )
+
+    bug_failed = summary.get(
+        "bug_detection_files_failed",
+        0
+    )
+
+    if bug_failed > 0:
+
+        st.warning(
+            f"Bug detection failed for "
+            f"{bug_failed} file(s)."
         )
 
     st.caption(
-        f"Files fetched: {repository.get('files_fetched', 0)}"
+        f"{summary.get('total_supported_files_found', 0)} "
+        f"supported files found, "
+        f"{repository.get('files_fetched', 0)} fetched."
     )
 
     skipped = [
-        ("over the file limit",
-         repository.get("files_skipped_by_file_limit", 0)),
-        ("larger than 100 KB",
-         repository.get("files_skipped_by_size", 0)),
-        ("over the total size limit",
-         repository.get("files_skipped_by_total_size", 0)),
-        ("could not be read",
-         repository.get("files_skipped_by_download_error", 0)),
+
+        (
+            "over the file limit",
+            repository.get("files_skipped_by_file_limit", 0)
+        ),
+
+        (
+            "larger than 100 KB",
+            repository.get("files_skipped_by_size", 0)
+        ),
+
+        (
+            "over the total size limit",
+            repository.get("files_skipped_by_total_size", 0)
+        ),
+
+        (
+            "could not be read",
+            repository.get("files_skipped_by_download_error", 0)
+        ),
     ]
 
-    skipped_notes = [
+    notes = [
         f"{count} {reason}"
         for reason, count in skipped
         if count
     ]
 
-    if skipped_notes:
+    if notes:
 
         st.caption(
-            "Files not analyzed: " + ", ".join(skipped_notes) + "."
+            "Files not analyzed: "
+            + ", ".join(notes)
+            + "."
         )
 
 
 # ==========================================================
-# 12. DISPLAY SELECTED FILE RESULTS
+# SELECTED FILE RESULTS
 # ==========================================================
 
 def display_repository_results(data):
 
-    # app.py calls this function directly, so make sure
-    # session state exists before it is used.
-
     initialize_repository_state()
 
-    if not data:
+    if not isinstance(data, dict) or not data:
 
-        st.info("No repository analysis results available.")
-
+        st.info(
+            "No repository analysis results available."
+        )
         return
 
     file_results = data.get("file_results", [])
 
-    if not file_results:
+    if not isinstance(file_results, list) or not file_results:
 
-        st.warning("No Python files were found in this repository.")
-
+        st.warning(
+            "No supported source files were found in this repository."
+        )
         return
+
+    # Preserve existing expander styling.
+
+    st.markdown(
+        """
+        <style>
+        div[data-testid="stExpander"] {
+            margin-top: 0 !important;
+            margin-bottom: 0 !important;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True
+    )
+
+    # Repository summary.
 
     display_repository_summary(data)
 
     st.divider()
 
-    st.header("Python File Analysis")
+    report_heading(
+        "File analysis",
+        "Select a file to see its report."
+    )
 
-    file_options = [
-        file_data["file"]
-        for file_data in file_results
+    # Keep only valid file entries.
+
+    file_results = [
+        item
+        for item in file_results
+        if isinstance(item, dict) and item.get("file")
     ]
 
-    repository_name = data.get("repository", {}).get(
+    if not file_results:
+
+        st.warning(
+            "No valid file analysis results are available."
+        )
+        return
+
+    file_options = [
+        item["file"]
+        for item in file_results
+    ]
+
+    repository = data.get("repository") or {}
+
+    repository_name = repository.get(
         "name",
         "repository"
     )
 
-    # ------------------------------------------------------
-    # HANDLE REPOSITORY CHANGES
-    # ------------------------------------------------------
+    current_repo_url = st.session_state.get(
+        "repository_url",
+        ""
+    )
 
-    if st.session_state.get("_current_repository_name") != repository_name:
+    # Reset selection when repository changes.
 
-        st.session_state["_current_repository_name"] = repository_name
+    if (
+        st.session_state.get("_current_repository_url")
+        != current_repo_url
+    ):
 
-        st.session_state["selected_repository_file"] = file_options[0]
+        st.session_state["_current_repository_url"] = (
+            current_repo_url
+        )
 
-    if st.session_state.get("selected_repository_file") not in file_options:
+        st.session_state["selected_repository_file"] = (
+            file_options[0]
+        )
 
-        st.session_state["selected_repository_file"] = file_options[0]
+        st.session_state["ai_results_by_file"] = {}
 
-    # ------------------------------------------------------
-    # SELECT FILE
-    # ------------------------------------------------------
+    if (
+        st.session_state.get("selected_repository_file")
+        not in file_options
+    ):
+
+        st.session_state["selected_repository_file"] = (
+            file_options[0]
+        )
+
+    language_by_file = {
+        item["file"]: item.get("language", "Unknown")
+        for item in file_results
+    }
 
     selected_file = st.selectbox(
-        "Select a Python file",
+        "Select a file",
         options=file_options,
+        format_func=lambda path: (
+            f"{path} ({language_by_file[path]})"
+        ),
         key="selected_repository_file"
     )
 
     selected_data = next(
         (
-            file_data
-            for file_data in file_results
-            if file_data["file"] == selected_file
+            item
+            for item in file_results
+            if item["file"] == selected_file
         ),
         None
     )
 
     if selected_data is None:
 
-        st.error("Unable to load the selected file.")
-
+        st.error(
+            "Unable to load the selected file."
+        )
         return
 
-    st.divider()
+    # Selected file information.
 
-    st.subheader(f"Selected file: {selected_file}")
-
-    # ------------------------------------------------------
-    # FILE STATUS
-    # ------------------------------------------------------
-
-    status = selected_data.get("status", "Unknown")
-
-    if status == "Syntax Error":
-
-        st.error("This file contains syntax errors.")
-
-    else:
-
-        st.success("No syntax errors detected.")
-
-    # ------------------------------------------------------
-    # SOURCE CODE
-    # ------------------------------------------------------
-
-    source_code = selected_data.get("source_code", "")
-
-    with st.expander("View source code", expanded=False):
-
-        st.code(source_code, language="python")
-
-    # Unique key per repository URL and file
-    file_key = (
-        f"{st.session_state.get('repository_url', '')}"
-        f"::{repository_name}::{selected_file}"
+    language = selected_data.get(
+        "language",
+        "Unknown"
     )
 
-    # ------------------------------------------------------
-    # AST AND RUFF
-    # ------------------------------------------------------
+    source_code = selected_data.get(
+        "source_code",
+        ""
+    )
 
-    st.divider()
+    status = selected_data.get(
+        "status",
+        "Unknown"
+    )
 
-    display_static_analysis(selected_data)
+    meta = pill(language)
 
-    # ------------------------------------------------------
-    # STOP IF SYNTAX IS INVALID
-    # ------------------------------------------------------
+    if is_python(language):
 
-    if status == "Syntax Error":
+        if status == "Syntax Error":
+
+            meta += pill(
+                "Syntax error",
+                "bad"
+            )
+
+        else:
+
+            meta += pill(
+                "Syntax OK",
+                "ok"
+            )
+
+    report_heading(
+        selected_file,
+        meta=meta
+    )
+
+    if (
+        is_python(language)
+        and status == "Syntax Error"
+    ):
+
+        st.error(
+            "This file contains Python syntax errors."
+        )
+
+    # Source code.
+
+    with st.expander(
+        "View source code",
+        expanded=False
+    ):
+
+        st.code(
+            source_code,
+            language=highlight_language(language)
+        )
+
+    # Stop actions for invalid Python.
+
+    if (
+        is_python(language)
+        and status == "Syntax Error"
+    ):
 
         st.warning(
             "Fix the syntax errors before requesting "
@@ -876,56 +780,54 @@ def display_repository_results(data):
 
         return
 
-    # ------------------------------------------------------
-    # GEMINI COMPLEXITY (already returned by the backend)
-    # ------------------------------------------------------
+    # Unique session key for the selected file.
 
-    st.divider()
+    file_key = (
+        f"{current_repo_url}::{repository_name}::{selected_file}"
+    ).replace("/", "_")
 
-    complexity_result = selected_data.get("complexity_analysis")
+    # Python AST structure.
 
-    if complexity_result:
+    if is_python(language):
+        display_static_analysis(selected_data)
 
-        display_complexity_results(complexity_result)
+    # Bug detection for ALL supported languages.
 
-    else:
+    display_bug_analysis(
+        selected_data.get("bug_analysis"),
+        language
+    )
 
-        st.subheader("Time and Space Complexity (Estimate)")
+    # Complexity, explanation and optimization actions.
 
-        error_message = selected_data.get("complexity_error")
+    ai_results = (
+        st.session_state["ai_results_by_file"]
+        .setdefault(file_key, {})
+    )
 
-        if error_message:
-            st.warning(error_message)
-
-        else:
-            st.info("Complexity analysis is unavailable for this file.")
-
-    # ------------------------------------------------------
-    # GEMINI EXPLANATION AND OPTIMIZATION
-    # ------------------------------------------------------
-
-    st.divider()
-
-    display_file_ai_results(
+    display_ai_buttons(
+        source_code,
+        ai_results,
         file_key,
         selected_file,
-        source_code
+        language
     )
 
 
 # ==========================================================
-# 13. STANDALONE REPOSITORY PAGE (OPTIONAL)
+# STANDALONE REPOSITORY PAGE
 # ==========================================================
 
 def render_repository_page():
 
     initialize_repository_state()
 
-    st.title("GitHub Repository Analyzer")
+    st.title(
+        "GitHub Repository Analyzer"
+    )
 
     st.write(
-        "Analyze Python files from GitHub repositories "
-        "using AST, Ruff, and Gemini."
+        "Analyze source files from public GitHub repositories."
     )
 
     st.divider()
@@ -938,13 +840,15 @@ def render_repository_page():
 
     if st.button(
         "Analyze Repository",
-        use_container_width=True,
+        **BUTTON_FULL,
         type="primary"
     ):
 
         if not repo_url.strip():
 
-            st.warning("Please enter a GitHub repository URL.")
+            st.warning(
+                "Please enter a GitHub repository URL."
+            )
 
         else:
 
@@ -953,21 +857,23 @@ def render_repository_page():
                 "This may take some time..."
             ):
 
-                repository_result = analyze_repository(
+                result = analyze_repository(
                     repo_url.strip()
                 )
 
-            if repository_result is not None:
+            if result is not None:
 
-                st.session_state["repository_data"] = repository_result
+                st.session_state["repository_data"] = result
 
-                st.success("Repository analysis completed.")
+                st.success(
+                    "Repository analysis completed."
+                )
 
-    repository_data = st.session_state.get("repository_data")
+    if st.session_state.get("repository_data"):
 
-    if repository_data:
-
-        display_repository_results(repository_data)
+        display_repository_results(
+            st.session_state["repository_data"]
+        )
 
 
 def repository_page():

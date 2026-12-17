@@ -5,7 +5,25 @@ from datetime import date
 from pathlib import PurePosixPath
 
 import streamlit as st
-import requests
+
+# Must be the first Streamlit command.
+st.set_page_config(
+    page_title="CodeInsight",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
+
+from views.ai_panel import (
+    BUTTON_FULL,
+    FULL_URL,
+    MAX_CODE_CHARS,
+    ai_payload,
+    display_ai_buttons,
+    pill,
+    post_json,
+    report_heading,
+    TABLE_FULL,
+)
 
 from views.repository import (
     analyze_repository,
@@ -19,32 +37,13 @@ from views.language_tools import (
     language_for_filename,
     is_generated_file,
     highlight_language,
-    extension_for,
     is_python
 )
 
 
-# ==========================================
-# PAGE CONFIGURATION
-# ==========================================
-
-st.set_page_config(
-    page_title="CodeInsight",
-    layout="wide",
-    initial_sidebar_state="collapsed"
-)
-
-
-# ==========================================
-# API CONFIGURATION
-# ==========================================
-
-API_BASE = "https://codeinsight-backend-zgu1.onrender.com"
-
-API_URL = f"{API_BASE}/analyze/full"
-EXPLAIN_API_URL = f"{API_BASE}/ai/explain"
-OPTIMIZE_API_URL = f"{API_BASE}/ai/optimize"
-HEALTH_URL = f"{API_BASE}/health"
+# ==========================================================
+# UPLOAD LIMITS
+# ==========================================================
 
 ZIP_MAX_FILES = 50
 ZIP_MAX_FILE_BYTES = 500_000
@@ -61,16 +60,15 @@ UPLOAD_EXTENSIONS = sorted(
 )
 
 
-# ==========================================
+# ==========================================================
 # SESSION STATE
-# ==========================================
+# ==========================================================
 
 DEFAULT_STATE = {
     "repository_data": None,
     "upload_results": {},
     "paste_result": None,
     "paste_ai_results": {},
-    "original_code": "",
     "current_page": "Analyze Code"
 }
 
@@ -79,12 +77,13 @@ for key, value in DEFAULT_STATE.items():
         st.session_state[key] = value
 
 
-# ==========================================
+# ==========================================================
 # CUSTOM STYLING
-# ==========================================
+# ==========================================================
 
 st.markdown("""
 <style>
+
 :root {
     --navy: #1B2A57;
     --purple: #6D28D9;
@@ -122,44 +121,91 @@ footer {
     max-width: 1180px;
 }
 
+/* ---------- Headings ---------- */
+
 h1, h2, h3, h4, h5 {
     color: var(--navy) !important;
     font-weight: 600;
     letter-spacing: -0.01em;
 }
 
+/* ---------- Navbar ---------- */
+
 .brand {
-    font-size: 1.35rem;
-    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 1.8rem;
+    font-weight: 750;
     color: var(--navy);
+    letter-spacing: -0.02em;
     padding-top: 6px;
-    letter-spacing: -0.01em;
+}
+
+.brand-mark {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    background: var(--purple);
 }
 
 .nav-rule {
     border-bottom: 1px solid var(--border);
-    margin: 10px 0 28px 0;
+    margin: 6px 0 22px 0;
 }
 
+[data-testid="stHorizontalBlock"]:has(.brand) button {
+    background-color: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    height: 40px;
+}
+
+[data-testid="stHorizontalBlock"]:has(.brand) button[kind="secondary"] {
+    color: var(--muted);
+}
+
+[data-testid="stHorizontalBlock"]:has(.brand) button[kind="secondary"]:hover {
+    background-color: transparent;
+    color: var(--navy);
+}
+
+[data-testid="stHorizontalBlock"]:has(.brand) button[kind="primary"] {
+    color: var(--navy);
+    border-bottom: 2px solid var(--purple);
+}
+
+[data-testid="stHorizontalBlock"]:has(.brand) button[kind="primary"]:hover {
+    background-color: transparent;
+    color: var(--purple);
+}
+
+/* ---------- Page headers ---------- */
+
 .page-header {
-    padding: 8px 0 20px 0;
-    margin-bottom: 24px;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 0;
+    padding: 4px 0 8px 0;
+    margin-bottom: 8px;
 }
 
 .page-header h1 {
-    font-size: 2rem;
-    margin: 0 0 6px 0;
-    padding: 0;
+    font-size: 2.1rem;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    margin-bottom: 8px;
 }
 
 .page-header p {
     color: var(--muted);
-    font-size: 1rem;
-    margin: 0;
-    max-width: 720px;
+    font-size: 1.02rem;
+    max-width: 640px;
     line-height: 1.55;
+    margin: 0;
 }
+
+/* ---------- Sections ---------- */
 
 .section {
     margin: 56px 0 18px 0;
@@ -178,6 +224,8 @@ h1, h2, h3, h4, h5 {
     line-height: 1.55;
 }
 
+/* ---------- Cards ---------- */
+
 .card {
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -190,7 +238,6 @@ h1, h2, h3, h4, h5 {
 .card h4 {
     font-size: 1.05rem;
     margin: 0 0 8px 0;
-    padding: 0;
 }
 
 .card p {
@@ -200,9 +247,11 @@ h1, h2, h3, h4, h5 {
     margin: 0;
 }
 
+/* ---------- Steps ---------- */
+
 .step {
-    border-top: 3px solid var(--navy);
-    padding-top: 14px;
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
     margin-bottom: 16px;
 }
 
@@ -215,7 +264,6 @@ h1, h2, h3, h4, h5 {
 .step h4 {
     font-size: 1.05rem;
     margin: 0 0 6px 0;
-    padding: 0;
 }
 
 .step p {
@@ -225,25 +273,40 @@ h1, h2, h3, h4, h5 {
     margin: 0;
 }
 
+.step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    background: var(--navy);
+    color: #FFFFFF;
+    font-size: 0.8rem;
+    font-weight: 600;
+    margin-bottom: 10px;
+}
+
+/* ---------- Footer ---------- */
+
 .site-footer {
     border-top: 1px solid var(--border);
-    margin-top: 64px;
+    margin-top: 72px;
     padding-top: 28px;
     display: grid;
-    grid-template-columns: 2fr 1fr 1fr;
+    grid-template-columns: 2fr 1fr 1fr 1fr;
     gap: 32px;
 }
 
 .site-footer h5 {
     font-size: 0.95rem;
-    margin: 0 0 8px 0;
-    padding: 0;
+    margin: 0 0 10px 0;
 }
 
 .site-footer p {
     color: var(--muted);
     font-size: 0.9rem;
-    line-height: 1.7;
+    line-height: 1.8;
     margin: 0;
 }
 
@@ -253,13 +316,13 @@ h1, h2, h3, h4, h5 {
     padding: 14px 0 4px 0;
     color: var(--muted);
     font-size: 0.85rem;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px 16px;
 }
 
-@media (max-width: 768px) {
-    .site-footer {
-        grid-template-columns: 1fr;
-    }
-}
+/* ---------- Notes ---------- */
 
 .note {
     background: var(--surface);
@@ -270,6 +333,8 @@ h1, h2, h3, h4, h5 {
     font-size: 0.9rem;
     margin: 6px 0 14px 0;
 }
+
+/* ---------- Buttons ---------- */
 
 button[kind="primary"],
 .stDownloadButton button {
@@ -299,25 +364,168 @@ button[kind="secondary"]:hover {
     color: var(--purple);
 }
 
+/* ---------- Tabs ---------- */
+
 .stTabs [data-baseweb="tab-list"] {
     border-bottom: 1px solid var(--border);
-    gap: 8px;
+    gap: 6px;
 }
 
 .stTabs [data-baseweb="tab"] {
+    height: 46px;
+    padding: 0 16px;
     color: var(--muted);
     font-weight: 500;
+}
+
+.stTabs [data-baseweb="tab"]:hover {
+    color: var(--navy);
 }
 
 .stTabs [aria-selected="true"] {
     color: var(--purple);
 }
 
-[data-testid="stMetric"] {
-    background: #FFFFFF;
+.stTabs [data-baseweb="tab-highlight"] {
+    background-color: var(--purple);
+}
+
+.stTabs [data-baseweb="tab-panel"] {
+    padding-top: 26px;
+}
+
+/* ---------- Input panels ---------- */
+
+[data-testid="stVerticalBlockBorderWrapper"] {
+    border-color: var(--border);
+    border-radius: 10px;
+}
+
+.panel-title {
+    font-size: 1.15rem;
+    font-weight: 600;
+    color: var(--navy);
+    margin: 0 0 2px 0;
+}
+
+.panel-hint {
+    color: var(--muted);
+    font-size: 0.92rem;
+    line-height: 1.5;
+    margin: 0 0 14px 0;
+}
+
+[data-testid="stWidgetLabel"] p {
+    color: var(--navy);
+    font-weight: 500;
+}
+
+[data-baseweb="input"],
+[data-baseweb="textarea"],
+[data-baseweb="select"] > div {
+    background-color: #FFFFFF;
+    border-color: var(--border) !important;
+    border-radius: 8px;
+}
+
+[data-baseweb="input"]:focus-within,
+[data-baseweb="textarea"]:focus-within,
+[data-baseweb="select"] > div:focus-within {
+    border-color: var(--purple) !important;
+    box-shadow: 0 0 0 2px rgba(109, 40, 217, 0.15);
+}
+
+.stTextArea textarea {
+    font-family: Consolas, "SF Mono", Menlo, monospace;
+    font-size: 0.9rem;
+    line-height: 1.55;
+}
+
+/* ---------- File uploader ---------- */
+
+[data-testid="stFileUploaderDropzone"] {
+    background: var(--surface);
+    border: 1.5px dashed #C9CEDB;
+    border-radius: 10px;
+}
+
+[data-testid="stFileUploaderDropzone"]:hover {
+    border-color: var(--purple);
+}
+
+[data-testid="stFileUploaderDropzone"] small {
+    display: none !important;
+}
+
+[data-testid="stFileUploaderDropzone"] [data-testid="stMarkdownContainer"] {
+    display: none !important;
+}
+
+/* ---------- Reports ---------- */
+
+.rh {
+    margin: 10px 0 8px 0;
+}
+
+.rh h2,
+.rh h3 {
+    margin: 0;
+    padding: 0;
+}
+
+.rh h2 {
+    font-size: 1.6rem;
+}
+
+.rh h3 {
+    font-size: 1.2rem;
+}
+
+.rh-hint {
+    color: var(--muted);
+    font-size: 0.92rem;
+    line-height: 1.5;
+    margin: 3px 0 0 0;
+}
+
+.rh-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+}
+
+.pill {
+    display: inline-block;
+    font-size: 0.8rem;
+    font-weight: 500;
+    padding: 2px 10px;
+    border-radius: 999px;
     border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 12px 16px;
+    background: var(--surface);
+    color: var(--muted);
+}
+
+.pill-ok {
+    color: #146C3B;
+    background: #EAF7EF;
+    border-color: #BFE3CC;
+}
+
+.pill-bad {
+    color: #9B1C1C;
+    background: #FDEDED;
+    border-color: #F3C2C2;
+}
+
+/* ---------- Metrics ---------- */
+
+[data-testid="stMetric"] {
+    background: transparent;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    padding: 12px 0 4px 0;
 }
 
 [data-testid="stMetricLabel"] {
@@ -326,495 +534,128 @@ button[kind="secondary"]:hover {
 
 [data-testid="stMetricValue"] {
     color: var(--navy);
+    font-size: 1.7rem;
+    font-weight: 600;
 }
 
-hr {
-    border-color: var(--border);
+/* ---------- Alerts and expanders ---------- */
+
+[data-testid="stAlert"] {
+    border-radius: 8px;
 }
+
+[data-testid="stExpander"] {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+}
+
+[data-testid="stExpander"] summary {
+    font-weight: 500;
+    color: var(--navy);
+}
+
+/* ---------- Code and tables ---------- */
+
+[data-testid="stCode"],
+[data-testid="stDataFrame"] {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+}
+
+.stMarkdown table,
+.stMarkdown th,
+.stMarkdown td {
+    border: 0;
+}
+
+.stMarkdown table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.93rem;
+}
+
+.stMarkdown th {
+    text-align: left;
+    color: var(--navy);
+    font-weight: 600;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--navy);
+    background: transparent;
+}
+
+.stMarkdown td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+}
+
+/* ---------- Responsive layout ---------- */
+
+@media (max-width: 768px) {
+    .site-footer {
+        grid-template-columns: 1fr;
+        gap: 20px;
+    }
+}
+
 </style>
 """, unsafe_allow_html=True)
 
 
-# ==========================================
-# LANGUAGE HELPERS
-# ==========================================
-
-def detect_language(filename, selected_language=None):
-
-    """
-    Detect language from filename.
-    For pasted code, use the manually selected language.
-    """
-
-    if selected_language and selected_language != "Auto Detect":
-        return selected_language
-
-    detected = language_for_filename(filename)
-
-    return detected or "Unknown"
-
-
-def get_download_extension(filename, language):
-
-    """
-    Preserve the original extension whenever possible.
-    Otherwise use the preferred extension for the language.
-    """
-
-    if filename:
-        suffix = PurePosixPath(filename).suffix
-
-        if suffix:
-            return suffix
-
-    return extension_for(language)
-
-
-def get_mime_type(language):
-
-    mime_types = {
-        "Python": "text/x-python",
-        "JavaScript": "text/javascript",
-        "TypeScript": "text/typescript",
-        "Java": "text/x-java-source",
-        "C": "text/x-c",
-        "C++": "text/x-c++",
-        "C#": "text/plain",
-        "HTML": "text/html",
-        "CSS": "text/css",
-        "SQL": "application/sql",
-        "JSON": "application/json",
-        "XML": "application/xml",
-        "Shell": "text/x-shellscript"
-    }
-
-    return mime_types.get(language, "text/plain")
-
+# ==========================================================
+# SMALL HELPERS
+# ==========================================================
 
 def get_safe_file_key(prefix, filename):
-
     return f"{prefix}_{filename}".replace("/", "_").replace("\\", "_")
 
 
-# ==========================================
-# BACKEND COMMUNICATION
-# ==========================================
-
-def analyze_code(source_code, language="Unknown", filename=""):
-
-    payload = {
-        "code": source_code,
-        "language": language,
-        "filename": filename
-    }
-
-    try:
-        response = requests.post(
-            API_URL,
-            json=payload,
-            timeout=180
-        )
-
-        response.raise_for_status()
-        return response.json()
-
-    except requests.exceptions.ConnectionError:
-        st.error("Cannot connect to FastAPI. Start the backend first.")
-
-    except requests.exceptions.Timeout:
-        st.error("Analysis request timed out.")
-
-    except requests.exceptions.HTTPError:
-        try:
-            message = response.json().get("detail", response.text)
-        except ValueError:
-            message = response.text
-
-        st.error(f"Backend error: {message}")
-
-    except requests.exceptions.RequestException as error:
-        st.error(f"Request failed: {error}")
-
-    return None
-
-
-def call_ai_api(
-    url,
-    source_code,
-    language="Unknown",
-    filename="",
-    timeout=180
-):
-
-    payload = {
-        "code": source_code,
-        "language": language,
-        "filename": filename
-    }
-
-    try:
-        response = requests.post(
-            url,
-            json=payload,
-            timeout=timeout
-        )
-
-        response.raise_for_status()
-        return response.json()
-
-    except requests.exceptions.ConnectionError:
-        st.error("Cannot connect to FastAPI. Start the backend first.")
-
-    except requests.exceptions.Timeout:
-        st.error("Gemini request timed out. Please try again.")
-
-    except requests.exceptions.HTTPError:
-        try:
-            message = response.json().get("detail", response.text)
-        except ValueError:
-            message = response.text
-
-        st.error(f"Request failed: {message}")
-
-    except requests.exceptions.RequestException as error:
-        st.error(f"Request failed: {error}")
-
-    return None
-
-
-# ==========================================
-# CODE EXPLANATION
-# ==========================================
-
-def explain_code(source_code, language, filename):
-
-    with st.spinner("Preparing the explanation..."):
-
-        result = call_ai_api(
-            EXPLAIN_API_URL,
-            source_code,
-            language,
-            filename
-        )
-
-    if result and result.get("explanation"):
-
-        st.success("Code explanation generated.")
-        return result["explanation"]
-
-    if result:
-        st.error("Gemini did not return an explanation.")
-
-    return None
-
-
-# ==========================================
-# CODE OPTIMIZATION
-# ==========================================
-
-def optimize_code(source_code, language, filename):
-
-    with st.spinner("Preparing the optimized code..."):
-
-        result = call_ai_api(
-            OPTIMIZE_API_URL,
-            source_code,
-            language,
-            filename
-        )
-
-    if result and result.get("optimized_code"):
-
-        st.success("Code optimization completed.")
-        return result
-
-    elif result:
-        st.error("Gemini did not return optimized code.")
-
-    return None
-
-
-# ==========================================
-# DISPLAY AI RESULTS
-# ==========================================
-
-def display_ai_results(
-    original_code,
-    ai_results,
-    file_key,
-    display_name,
-    language
-):
-
-    explanation = ai_results.get("explanation")
-
-    if explanation:
-
-        st.divider()
-        st.subheader("Code Explanation")
-        st.markdown(explanation)
-
-    optimization = ai_results.get("optimization")
-
-    if optimization:
-
-        st.divider()
-        st.subheader("Code Optimization")
-
-        st.markdown("#### Summary")
-
-        st.write(
-            optimization.get(
-                "summary",
-                "No summary available."
-            )
-        )
-
-        st.markdown("#### Improvements made")
-
-        changes = optimization.get("changes") or []
-
-        if changes:
-            for change in changes:
-                st.markdown(f"- {change}")
-        else:
-            st.info("No specific improvements were reported.")
-
-        st.markdown("#### Original and optimized code")
-
-        col1, col2 = st.columns(2)
-
-        optimized_code = optimization.get("optimized_code", "")
-
-        code_language = highlight_language(language)
-
-        with col1:
-
-            st.markdown("**Original code**")
-
-            st.code(
-                original_code,
-                language=code_language
-            )
-
-        with col2:
-
-            st.markdown("**Optimized code**")
-
-            st.code(
-                optimized_code,
-                language=code_language
-            )
-
-        original_name = PurePosixPath(display_name).name
-
-        extension = get_download_extension(
-            original_name,
-            language
-        )
-
-        base_name = PurePosixPath(original_name).stem
-
-        download_name = f"optimized_{base_name}{extension}"
-
-        st.download_button(
-            label="Download optimized code",
-            data=optimized_code,
-            file_name=download_name,
-            mime=get_mime_type(language),
-            key=f"download_{file_key}",
-            type="primary"
-        )
-
-        st.warning(
-            "Generated code has not been executed or tested. "
-            "Review and test it before using it. "
-            "Your original source code remains unchanged."
-        )
-
-
-# ==========================================
-# AI ACTION BUTTONS
-# ==========================================
-
-def display_ai_buttons(
-    source_code,
-    ai_results,
-    file_key,
-    display_name,
-    language
-):
-
-    st.divider()
-    st.subheader("Code Assistant")
-
-    st.write(
-        f"Understand your {language} code and improve its quality "
-        "using Gemini."
-    )
-
-    col1, col2 = st.columns(2)
-
-    with col1:
-
-        if st.button(
-            "Explain Code",
-            key=f"explain_{file_key}",
-            use_container_width=True,
-            type="primary"
-        ):
-
-            explanation = explain_code(
-                source_code,
-                language,
-                display_name
-            )
-
-            if explanation:
-                ai_results["explanation"] = explanation
-
-    with col2:
-
-        if st.button(
-            "Optimize Code",
-            key=f"optimize_{file_key}",
-            use_container_width=True,
-            type="primary"
-        ):
-
-            optimization = optimize_code(
-                source_code,
-                language,
-                display_name
-            )
-
-            if optimization:
-                ai_results["optimization"] = optimization
-
-    display_ai_results(
-        source_code,
-        ai_results,
-        file_key,
-        display_name,
-        language
-    )
-
-
-# ==========================================
-# DISPLAY HELPERS
-# ==========================================
-
-def display_bullets(items):
-
-    for item in items or []:
-        st.markdown(f"- {item}")
-
-
-# ==========================================
-# COMPLEXITY RESULTS
-# ==========================================
-
-def display_complexity_results(complexity):
-
-    if not complexity:
-        st.info("Complexity analysis is not available.")
-        return
-
-    if complexity.get("error"):
-
-        st.error(complexity["error"])
-        return
-
-    col1, col2, col3 = st.columns(3)
-
-    col1.metric(
-        "Time complexity",
-        complexity.get("time_complexity", "N/A")
-    )
-
-    col2.metric(
-        "Space complexity",
-        complexity.get("space_complexity", "N/A")
-    )
-
-    col3.metric(
-        "Confidence",
-        complexity.get("confidence", "N/A")
-    )
-
-    function_rows = complexity.get("function_complexities") or []
-
-    if function_rows:
-
-        st.markdown("#### Complexity by function")
-
-        st.dataframe(
-            [
-                {
-                    "Function": row.get("name", ""),
-                    "Time": row.get("time_complexity", ""),
-                    "Space": row.get("space_complexity", "")
-                }
-                for row in function_rows
-            ],
-            use_container_width=True
-        )
-
-    st.markdown("#### Time complexity explanation")
-
-    st.write(
-        complexity.get(
-            "time_explanation",
-            "No time complexity explanation available."
-        )
-    )
-
-    st.markdown("#### Space complexity explanation")
-
-    st.write(
-        complexity.get(
-            "space_explanation",
-            "No space complexity explanation available."
-        )
-    )
-
-    st.markdown("#### Detailed analysis")
-    display_bullets(complexity.get("analysis_details"))
-
-    st.markdown("#### Assumptions")
-    display_bullets(complexity.get("assumptions"))
-
-    st.markdown("#### Possible improvements")
-    display_bullets(complexity.get("improvements"))
-
-
-# ==========================================
+# ==========================================================
 # DISPLAY ANALYSIS RESULTS
-# ==========================================
+# ==========================================================
+
 
 def display_results(data, key_prefix):
 
     if not data:
-
         st.error("Unable to retrieve analysis results.")
         return
 
-    st.divider()
-    st.subheader("Code Analysis Report")
-
     language = data.get("language", "Unknown")
-
-    st.write(f"**Programming language:** {language}")
-
     python_file = is_python(language)
 
-    # --------------------------------------
-    # PYTHON-ONLY: AST ANALYSIS
-    # --------------------------------------
+    ast_result = data.get("ast_analysis") if python_file else None
+    bug_result = data.get("bug_analysis")
+    st.write("DEBUG keys:", list(data.keys()))
+    st.write("DEBUG API_BASE:", API_BASE)
+
+    meta = pill(language)
+
+    if ast_result:
+        if ast_result.get("valid_syntax", False):
+            meta += pill("Syntax OK", "ok")
+        else:
+            meta += pill("Syntax error", "bad")
+
+    report_heading(
+        "Code analysis report",
+        meta=meta,
+        level=2
+    )
+
+    if language == "Unknown":
+        st.info(
+            "The language could not be detected. Choose a language "
+            "from the list to enable language-specific checks."
+        )
+
+    # ======================================================
+    # PYTHON AST ANALYSIS
+    # ======================================================
 
     if python_file:
-
-        ast_result = data.get("ast_analysis")
 
         if ast_result:
 
@@ -842,9 +683,7 @@ def display_results(data, key_prefix):
 
             else:
 
-                st.success("No Python syntax errors detected.")
-
-                st.markdown("#### Code structure")
+                report_heading("Code structure")
 
                 col1, col2, col3, col4 = st.columns(4)
 
@@ -871,119 +710,198 @@ def display_results(data, key_prefix):
                 display_structure_details(ast_result)
 
         else:
-
             st.warning(
                 "Python AST analysis is not available in this response."
             )
 
-        # ----------------------------------
-        # PYTHON-ONLY: RUFF
-        # ----------------------------------
+    # ======================================================
+    # BUG DETECTION FOR ALL LANGUAGES
+    # ======================================================
 
-        st.divider()
-        st.subheader("Code Quality (Ruff)")
-
-        bug_result = data.get("bug_analysis")
-
-        if bug_result and not bug_result.get("error"):
-
-            st.metric(
-                "Total code quality issues",
-                bug_result.get("total_issues", 0)
-            )
-
-            if bug_result.get("issues"):
-
-                st.dataframe(
-                    bug_result["issues"],
-                    use_container_width=True
-                )
-
-            else:
-
-                st.success("No code quality issues detected.")
-
-        elif bug_result:
-
-            st.error(bug_result["error"])
-
-        else:
-
-            st.info("Ruff results are not available.")
-
+    if python_file:
+        report_heading(
+            "Code quality and bug detection",
+            "Python code quality checks using Ruff."
+        )
     else:
-
-        st.info(
-            f"Python-specific AST and Ruff checks are not applied "
-            f"to {language}. This language uses Gemini-based analysis."
+        report_heading(
+            "Bug detection",
+            f"Potential programming issues identified in {language} code."
         )
 
-    # --------------------------------------
-    # ALL LANGUAGES: COMPLEXITY
-    # --------------------------------------
+    if bug_result is None:
 
-    st.divider()
-    st.subheader("Time and Space Complexity (Estimate)")
+        st.info("Bug detection results are not available.")
 
-    st.markdown(
-        '<div class="note">These values are theoretical estimates '
-        'generated by Gemini from reading the code. They are not '
-        'measured runtime or memory benchmarks.</div>',
-        unsafe_allow_html=True
-    )
+    elif bug_result.get("error"):
 
-    complexity = data.get("complexity_analysis")
-
-    if complexity:
-
-        display_complexity_results(complexity)
+        st.error(
+            f"Bug detection could not be completed: "
+            f"{bug_result.get('error')}"
+        )
 
     else:
 
-        complexity_error = data.get("complexity_error")
+        issues = bug_result.get("issues", [])
 
-        if complexity_error:
+        if not isinstance(issues, list):
+            issues = []
 
-            st.warning(
-                f"{complexity_error} Check the backend terminal "
-                "for details and try again."
-            )
+        total_issues = bug_result.get(
+            "total_issues",
+            len(issues)
+        )
+
+        st.metric(
+            "Total issues detected",
+            total_issues
+        )
+
+        summary = bug_result.get("summary")
+
+        if summary:
+            st.write(summary)
+
+        if issues:
+
+            normalized_issues = []
+
+            for issue in issues:
+
+                if not isinstance(issue, dict):
+                    continue
+
+                normalized_issues.append({
+                    "Issue": issue.get(
+                        "code",
+                        issue.get("id", "N/A")
+                    ),
+                    "Category": issue.get(
+                        "category",
+                        issue.get("type", "General")
+                    ),
+                    "Severity": issue.get(
+                        "severity",
+                        "Unknown"
+                    ),
+                    "Line": issue.get(
+                        "line",
+                        issue.get("line_number", "N/A")
+                    ),
+                    "Confidence": issue.get(
+                        "confidence",
+                        "N/A"
+                    ),
+                    "Description": issue.get(
+                        "message",
+                        issue.get("description", "No description available.")
+                    )
+                })
+
+            if normalized_issues:
+
+                st.dataframe(
+                    normalized_issues,
+                    **TABLE_FULL
+                )
+
+                # Detailed explanation and suggested correction
+                report_heading("Issue details")
+
+                for index, issue in enumerate(issues, start=1):
+
+                    if not isinstance(issue, dict):
+                        continue
+
+                    issue_title = issue.get(
+                        "message",
+                        issue.get(
+                            "description",
+                            f"Potential issue {index}"
+                        )
+                    )
+
+                    line = issue.get(
+                        "line",
+                        issue.get("line_number", "N/A")
+                    )
+
+                    severity = issue.get("severity", "Unknown")
+
+                    with st.expander(
+                        f"{index}. {issue_title} "
+                        f"(Line {line} | {severity})",
+                        expanded=False
+                    ):
+
+                        category = issue.get(
+                            "category",
+                            issue.get("type")
+                        )
+
+                        confidence = issue.get("confidence")
+
+                        if category:
+                            st.write(f"**Category:** {category}")
+
+                        st.write(f"**Severity:** {severity}")
+
+                        st.write(f"**Line:** {line}")
+
+                        if confidence:
+                            st.write(
+                                f"**Confidence:** {confidence}"
+                            )
+
+                        explanation = issue.get("explanation")
+
+                        if explanation:
+                            st.write("**Explanation**")
+                            st.write(explanation)
+
+                        suggestion = issue.get(
+                            "suggestion",
+                            issue.get("recommended_fix")
+                        )
+
+                        if suggestion:
+                            st.write("**Suggested correction**")
+                            st.write(suggestion)
+
+            else:
+                st.success(
+                    "No code issues were detected."
+                )
 
         else:
 
-            st.info("Complexity analysis is not available.")
+            st.success(
+                "No code issues were detected."
+            )
 
-    # --------------------------------------
-    # RAW RESPONSE
-    # --------------------------------------
+    # Complexity is displayed only through the
+    # Complexity of the code action button.
+    # Raw analysis response is intentionally removed.
 
-    st.divider()
+    # Complexity is displayed only through the
+    # Complexity of the code action button.
+    # Raw analysis response is intentionally removed.
 
-    with st.expander("View raw analysis response"):
-        st.json(data)
 
-
-# ==========================================
+# ==========================================================
 # ZIP FILE HANDLING
-# ==========================================
+# ==========================================================
 
+@st.cache_data(show_spinner=False)
 def extract_supported_files_from_zip(zip_bytes):
-
-    """
-    Returns:
-        files: list of (filename, source_code, language)
-        notes: list of skipped-file messages
-    """
 
     files = []
     notes = []
 
     try:
-
         archive = zipfile.ZipFile(io.BytesIO(zip_bytes))
 
     except zipfile.BadZipFile:
-
         return [], ["The uploaded file is not a valid ZIP archive."]
 
     skipped_large = 0
@@ -998,8 +916,8 @@ def extract_supported_files_from_zip(zip_bytes):
             if info.is_dir():
                 continue
 
-            # Avoid unsafe paths and files outside the archive root.
-            path = PurePosixPath(info.filename)
+            normalized_name = info.filename.replace("\\", "/")
+            path = PurePosixPath(normalized_name)
 
             if path.is_absolute() or ".." in path.parts:
                 continue
@@ -1012,10 +930,10 @@ def extract_supported_files_from_zip(zip_bytes):
             if parts & ZIP_SKIP_PARTS:
                 continue
 
-            if is_generated_file(info.filename):
+            if is_generated_file(normalized_name):
                 continue
 
-            language = language_for_filename(info.name)
+            language = language_for_filename(normalized_name)
 
             if not language:
                 skipped_unsupported += 1
@@ -1030,47 +948,40 @@ def extract_supported_files_from_zip(zip_bytes):
                 continue
 
             try:
-
                 code = archive.read(info).decode("utf-8")
 
             except UnicodeDecodeError:
-
                 skipped_encoding += 1
                 continue
 
             files.append((
-                info.filename,
+                normalized_name,
                 code,
                 language
             ))
 
     finally:
-
         archive.close()
 
     if skipped_limit:
-
         notes.append(
             f"Only the first {ZIP_MAX_FILES} supported files were loaded. "
             f"{skipped_limit} additional files were skipped."
         )
 
     if skipped_large:
-
         notes.append(
             f"{skipped_large} file(s) were skipped because they exceeded "
             f"{ZIP_MAX_FILE_BYTES // 1000} KB."
         )
 
     if skipped_encoding:
-
         notes.append(
             f"{skipped_encoding} file(s) were skipped because they "
             "were not valid UTF-8."
         )
 
     if skipped_unsupported:
-
         notes.append(
             f"{skipped_unsupported} unsupported file(s) were ignored."
         )
@@ -1078,9 +989,9 @@ def extract_supported_files_from_zip(zip_bytes):
     return files, notes
 
 
-# ==========================================
+# ==========================================================
 # ANALYSIS FOR ONE UPLOADED FILE
-# ==========================================
+# ==========================================================
 
 def render_file_analysis(
     file_key,
@@ -1097,12 +1008,10 @@ def render_file_analysis(
             saved_result.get("source_code") != source_code
             or saved_result.get("language") != language
         ):
-
             del st.session_state["upload_results"][file_key]
             saved_result = None
 
     with st.expander("View source code", expanded=False):
-
         st.code(
             source_code,
             language=highlight_language(language)
@@ -1116,10 +1025,9 @@ def render_file_analysis(
 
         with st.spinner(f"Analyzing {language} code..."):
 
-            result = analyze_code(
-                source_code,
-                language,
-                display_name
+            result = post_json(
+                FULL_URL,
+                ai_payload(source_code, language, display_name)
             )
 
         if result:
@@ -1140,8 +1048,6 @@ def render_file_analysis(
             file_key
         )
 
-        # AI actions are available for all supported languages.
-
         display_ai_buttons(
             saved_result["source_code"],
             saved_result["ai_results"],
@@ -1151,15 +1057,14 @@ def render_file_analysis(
         )
 
 
-# ==========================================
+# ==========================================================
 # NAVIGATION
-# ==========================================
+# ==========================================================
 
 PAGES = ["Analyze Code", "About"]
 
 
 def go_to(page_name):
-
     st.session_state["current_page"] = page_name
 
 
@@ -1170,7 +1075,10 @@ def render_navbar():
     with columns[0]:
 
         st.markdown(
-            '<div class="brand">CodeInsight</div>',
+            '<div class="brand">'
+            '<span class="brand-mark"></span>'
+            'CodeInsight'
+            '</div>',
             unsafe_allow_html=True
         )
 
@@ -1186,7 +1094,7 @@ def render_navbar():
                 page_name,
                 key=f"nav_{page_name}",
                 type="primary" if is_current else "secondary",
-                use_container_width=True,
+                **BUTTON_FULL,
                 on_click=go_to,
                 args=(page_name,)
             )
@@ -1197,9 +1105,9 @@ def render_navbar():
     )
 
 
-# ==========================================
+# ==========================================================
 # LAYOUT HELPERS
-# ==========================================
+# ==========================================================
 
 def section_heading(title, subtitle=""):
 
@@ -1212,10 +1120,22 @@ def section_heading(title, subtitle=""):
     )
 
 
-def card_html(title, text):
+def panel_title(title, hint=""):
+
+    hint_html = (
+        f'<p class="panel-hint">{hint}</p>' if hint else ""
+    )
+
+    st.markdown(
+        f'<div class="panel-title">{title}</div>{hint_html}',
+        unsafe_allow_html=True
+    )
+
+
+def item_html(title, text):
 
     return (
-        f'<div class="card"><h4>{title}</h4>'
+        f'<div class="item"><h4>{title}</h4>'
         f'<p>{text}</p></div>'
     )
 
@@ -1223,15 +1143,14 @@ def card_html(title, text):
 def step_html(number, title, text):
 
     return (
-        f'<div class="step"><div class="step-label">'
-        f'Step {number}</div><h4>{title}</h4>'
-        f'<p>{text}</p></div>'
+        f'<div class="step"><div class="step-num">{number}</div>'
+        f'<h4>{title}</h4><p>{text}</p></div>'
     )
 
 
-# ==========================================
+# ==========================================================
 # ABOUT PAGE CONTENT
-# ==========================================
+# ==========================================================
 
 FEATURES = [
     (
@@ -1319,9 +1238,9 @@ INPUT_METHODS = [
 ]
 
 
-# ==========================================
+# ==========================================================
 # PAGE: ABOUT
-# ==========================================
+# ==========================================================
 
 def render_about():
 
@@ -1334,18 +1253,15 @@ AI-powered insights.</p>
 </div>
 """, unsafe_allow_html=True)
 
-    st.markdown("""
-### The problem
-
-Developers often use several separate tools to identify programming
-issues, understand code structure, estimate algorithm complexity,
-and improve their implementations.
-
-Beginners may also find it difficult to understand unfamiliar code
-and identify possible improvements.
-
-CodeInsight brings these capabilities together in a single platform.
-""")
+    st.markdown(
+        '<p class="lead">Finding issues, understanding structure, '
+        'estimating complexity and improving code usually takes '
+        'several separate tools. CodeInsight brings them together '
+        'in one place.</p>'
+        '<p class="lead-sub">It also helps beginners read unfamiliar '
+        'code and see where it could be better.</p>',
+        unsafe_allow_html=True
+    )
 
     section_heading(
         "What CodeInsight does",
@@ -1354,7 +1270,7 @@ CodeInsight brings these capabilities together in a single platform.
 
     for start in range(0, len(FEATURES), 4):
 
-        columns = st.columns(4, gap="medium")
+        columns = st.columns(4, gap="large")
 
         for column, (title, text) in zip(
             columns,
@@ -1362,9 +1278,8 @@ CodeInsight brings these capabilities together in a single platform.
         ):
 
             with column:
-
                 st.markdown(
-                    card_html(title, text),
+                    item_html(title, text),
                     unsafe_allow_html=True
                 )
 
@@ -1373,7 +1288,7 @@ CodeInsight brings these capabilities together in a single platform.
         "From source code to a detailed analysis report."
     )
 
-    columns = st.columns(4, gap="medium")
+    columns = st.columns(4, gap="large")
 
     for number, (column, (title, text)) in enumerate(
         zip(columns, STEPS),
@@ -1381,7 +1296,6 @@ CodeInsight brings these capabilities together in a single platform.
     ):
 
         with column:
-
             st.markdown(
                 step_html(number, title, text),
                 unsafe_allow_html=True
@@ -1392,14 +1306,13 @@ CodeInsight brings these capabilities together in a single platform.
         "Choose the input method that works for you."
     )
 
-    columns = st.columns(4, gap="medium")
+    columns = st.columns(4, gap="large")
 
     for column, (title, text) in zip(columns, INPUT_METHODS):
 
         with column:
-
             st.markdown(
-                card_html(title, text),
+                item_html(title, text),
                 unsafe_allow_html=True
             )
 
@@ -1420,14 +1333,21 @@ CodeInsight brings these capabilities together in a single platform.
 """)
 
     st.markdown(
-        '<div class="note"><strong>Important limitations.</strong> '
+        '<div class="note" style="margin-top:28px">'
+        '<strong>Good to know.</strong> '
         'AST and Ruff checks are specific to Python. Other supported '
-        'languages use Gemini-based analysis. Complexity values are '
-        'theoretical estimates, not measured runtime or memory '
-        'benchmarks. Generated code and explanations may contain '
-        'mistakes and should be reviewed and tested. Submitted source '
-        'code is analyzed as text and is never executed.</div>',
+        'languages use Gemini-based analysis. Generated code and '
+        'explanations may contain mistakes and should be reviewed '
+        'and tested. Submitted source code is analyzed as text and '
+        'is never executed. To provide AI-based features, submitted '
+        'code is sent to the Google Gemini API, so do not submit '
+        'secrets or confidential code.</div>',
         unsafe_allow_html=True
+    )
+
+    section_heading(
+        "Try it on your code",
+        "Paste a snippet, upload files, or link a public repository."
     )
 
     st.button(
@@ -1439,9 +1359,9 @@ CodeInsight brings these capabilities together in a single platform.
     )
 
 
-# ==========================================
+# ==========================================================
 # PAGE: ANALYZE CODE
-# ==========================================
+# ==========================================================
 
 def render_analyze():
 
@@ -1454,69 +1374,39 @@ optimizations.</p>
 </div>
 """, unsafe_allow_html=True)
 
-    status_column, message_column = st.columns([1, 3])
-
-    with status_column:
-
-        check_clicked = st.button(
-            "Check backend status",
-            key="health_check",
-            use_container_width=True
-        )
-
-    with message_column:
-
-        if check_clicked:
-
-            try:
-
-                health = requests.get(
-                    HEALTH_URL,
-                    timeout=5
-                )
-
-                health.raise_for_status()
-
-                st.success("Backend is running.")
-
-            except requests.exceptions.RequestException:
-
-                st.error(
-                    "Backend is not reachable. "
-                    "Start the FastAPI server first."
-                )
-
     tab1, tab2, tab3 = st.tabs([
-        "GitHub Repository",
-        "Upload Files",
-        "Paste Code"
+        "GitHub repository",
+        "Upload files",
+        "Paste code"
     ])
 
-    # ======================================
+    # ======================================================
     # TAB 1: GITHUB
-    # ======================================
+    # ======================================================
 
     with tab1:
 
-        st.subheader("Analyze a GitHub repository")
-
-        repo_url = st.text_input(
-            "GitHub repository URL",
-            placeholder="https://github.com/username/repository",
-            key="repo_url_input"
+        panel_title(
+            "Analyze a GitHub repository",
+            "Enter the link to a public repository. Up to 30 supported "
+            "source files are analyzed."
         )
 
-        st.markdown(
-            '<div class="note">Enter a public GitHub repository URL '
-            'to analyze its supported source files.</div>',
-            unsafe_allow_html=True
-        )
+        with st.container(border=True):
 
-        if st.button(
-            "Analyze Repository",
-            key="github",
-            type="primary"
-        ):
+            repo_url = st.text_input(
+                "Repository URL",
+                placeholder="https://github.com/username/repository",
+                key="repo_url_input"
+            )
+
+            analyze_repo_clicked = st.button(
+                "Analyze repository",
+                key="github",
+                type="primary"
+            )
+
+        if analyze_repo_clicked:
 
             if not repo_url.strip():
 
@@ -1533,7 +1423,6 @@ optimizations.</p>
                     result = analyze_repository(repo_url.strip())
 
                 if result:
-
                     st.session_state["repository_data"] = result
 
         if st.session_state["repository_data"] is not None:
@@ -1542,152 +1431,148 @@ optimizations.</p>
                 st.session_state["repository_data"]
             )
 
-    # ======================================
+    # ======================================================
     # TAB 2: UPLOAD FILES
-    # ======================================
+    # ======================================================
 
     with tab2:
 
-        st.subheader("Upload source code")
-
-        upload_mode = st.radio(
-            "Upload type",
-            ["Source files", "ZIP archive"],
-            horizontal=True,
-            key="upload_mode"
+        panel_title(
+            "Upload source code",
+            "Upload one or more source files, or a ZIP archive of a "
+            "project."
         )
 
         available_files = []
 
-        # ----------------------------------
-        # MULTIPLE SOURCE FILES
-        # ----------------------------------
+        with st.container(border=True):
 
-        if upload_mode == "Source files":
-
-            uploaded_files = st.file_uploader(
-                "Select programming-language files",
-                type=UPLOAD_EXTENSIONS,
-                accept_multiple_files=True,
-                key="source_upload"
+            upload_mode = st.radio(
+                "Upload type",
+                ["Source files", "ZIP archive"],
+                horizontal=True,
+                key="upload_mode"
             )
 
-            for index, uploaded_file in enumerate(
-                uploaded_files or []
-            ):
+            if upload_mode == "Source files":
 
-                language = language_for_filename(
-                    uploaded_file.name
+                uploaded_files = st.file_uploader(
+                    "Upload your source files",
+                    type=UPLOAD_EXTENSIONS,
+                    accept_multiple_files=True,
+                    key="source_upload",
+                    label_visibility="collapsed"
                 )
 
-                if not language:
-                    continue
+                for index, uploaded_file in enumerate(
+                    uploaded_files or []
+                ):
 
-                if is_generated_file(uploaded_file.name):
-
-                    st.warning(
-                        f"{uploaded_file.name} was skipped because "
-                        "it appears to be a generated or minified file."
-                    )
-
-                    continue
-
-                try:
-
-                    source_code = uploaded_file.getvalue().decode(
-                        "utf-8"
-                    )
-
-                except UnicodeDecodeError:
-
-                    st.error(
-                        f"{uploaded_file.name} is not a valid UTF-8 file."
-                    )
-
-                    continue
-
-                available_files.append((
-                    get_safe_file_key(
-                        f"upload_{index}",
+                    language = language_for_filename(
                         uploaded_file.name
-                    ),
-                    uploaded_file.name,
-                    source_code,
-                    language
-                ))
+                    )
 
-        # ----------------------------------
-        # ZIP ARCHIVE
-        # ----------------------------------
+                    if not language:
+                        continue
 
-        else:
+                    if is_generated_file(uploaded_file.name):
 
-            uploaded_zip = st.file_uploader(
-                "Select a ZIP archive containing source files",
-                type=["zip"],
-                key="zip_upload"
-            )
+                        st.warning(
+                            f"{uploaded_file.name} was skipped because "
+                            "it appears to be a generated or minified file."
+                        )
 
-            if uploaded_zip is not None:
+                        continue
 
-                zip_files, zip_notes = extract_supported_files_from_zip(
-                    uploaded_zip.getvalue()
-                )
+                    try:
 
-                for note in zip_notes:
-                    st.warning(note)
+                        source_code = uploaded_file.getvalue().decode(
+                            "utf-8"
+                        )
 
-                for path, code, language in zip_files:
+                    except UnicodeDecodeError:
+
+                        st.error(
+                            f"{uploaded_file.name} is not a valid UTF-8 file."
+                        )
+
+                        continue
 
                     available_files.append((
                         get_safe_file_key(
-                            f"zip_{uploaded_zip.name}",
-                            path
+                            f"upload_{index}",
+                            uploaded_file.name
                         ),
-                        path,
-                        code,
+                        uploaded_file.name,
+                        source_code,
                         language
                     ))
 
-                if not zip_files and not zip_notes:
+            else:
 
-                    st.info(
-                        "No supported programming-language files "
-                        "were found in this archive."
+                uploaded_zip = st.file_uploader(
+                    "Upload your ZIP archive",
+                    type=["zip"],
+                    key="zip_upload",
+                    label_visibility="collapsed"
+                )
+
+                if uploaded_zip is not None:
+
+                    zip_files, zip_notes = (
+                        extract_supported_files_from_zip(
+                            uploaded_zip.getvalue()
+                        )
                     )
 
-        # ----------------------------------
-        # SELECT AND ANALYZE FILE
-        # ----------------------------------
+                    for note in zip_notes:
+                        st.warning(note)
+
+                    for path, code, language in zip_files:
+
+                        available_files.append((
+                            get_safe_file_key(
+                                f"zip_{uploaded_zip.name}",
+                                path
+                            ),
+                            path,
+                            code,
+                            language
+                        ))
+
+                    if not zip_files and not zip_notes:
+
+                        st.info(
+                            "No supported programming-language files "
+                            "were found in this archive."
+                        )
 
         if available_files:
 
-            st.write(
-                f"Supported source files loaded: {len(available_files)}"
+            st.caption(
+                f"{len(available_files)} supported source file(s) loaded."
             )
 
-            file_options = [
-                f"{item[1]} ({item[3]})"
-                for item in available_files
-            ]
-
-            selected_option = st.selectbox(
+            selected_index = st.selectbox(
                 "Select a file to analyze",
-                file_options,
+                range(len(available_files)),
+                format_func=lambda i: (
+                    f"{available_files[i][1]} "
+                    f"({available_files[i][3]})"
+                ),
                 key=f"select_file_{upload_mode}"
             )
 
-            selected_index = file_options.index(selected_option)
-
-            selected = available_files[selected_index]
-
-            file_key, display_name, source_code, language = selected
+            file_key, display_name, source_code, language = (
+                available_files[selected_index]
+            )
 
             st.divider()
 
-            st.subheader(display_name)
-
-            st.caption(f"Detected language: {language}")
+            report_heading(
+                display_name,
+                meta=pill(language)
+            )
 
             render_file_analysis(
                 file_key,
@@ -1696,57 +1581,74 @@ optimizations.</p>
                 language
             )
 
-    # ======================================
+    # ======================================================
     # TAB 3: PASTE CODE
-    # ======================================
+    # ======================================================
 
     with tab3:
 
-        st.subheader("Paste your source code")
-
-        language_options = ["Auto Detect"] + LANGUAGE_NAMES
-
-        selected_language = st.selectbox(
-            "Programming language",
-            language_options,
-            key="paste_language"
+        panel_title(
+            "Paste your source code",
+            "Choose the language, or leave it on Auto Detect."
         )
 
-        pasted_code = st.text_area(
-            "Source code",
-            height=300,
-            placeholder=(
-                "Paste your source code here..."
-            ),
-            key="pasted_source_code"
-        )
+        with st.container(border=True):
 
-        if st.button(
-            "Analyze Code",
-            key="paste",
-            type="primary"
-        ):
+            language_options = ["Auto Detect"] + LANGUAGE_NAMES
+
+            selected_language = st.selectbox(
+                "Programming language",
+                language_options,
+                key="paste_language"
+            )
+
+            pasted_code = st.text_area(
+                "Source code",
+                height=300,
+                placeholder="Paste your source code here...",
+                key="pasted_source_code"
+            )
+
+            st.caption(
+                f"{len(pasted_code):,} of {MAX_CODE_CHARS:,} characters"
+            )
+
+            analyze_paste_clicked = st.button(
+                "Analyze code",
+                key="paste",
+                type="primary"
+            )
+
+        if analyze_paste_clicked:
 
             if not pasted_code.strip():
 
                 st.warning("Please enter some source code.")
 
+            elif len(pasted_code) > MAX_CODE_CHARS:
+
+                st.error(
+                    f"Code exceeds the maximum limit of "
+                    f"{MAX_CODE_CHARS:,} characters."
+                )
+
             else:
 
-                language = selected_language
-
-                if language == "Auto Detect":
-
-                    # The backend can infer Python from code when
-                    # language is left as Auto Detect.
-                    language = "Auto Detect"
+                language = (
+                    "Auto"
+                    if selected_language == "Auto Detect"
+                    else selected_language
+                )
 
                 with st.spinner("Analyzing your source code..."):
 
-                    result = analyze_code(
-                        pasted_code,
-                        language,
-                        "pasted_code"
+                    result = post_json(
+                        FULL_URL,
+                        ai_payload(
+                            pasted_code,
+                            language,
+                            "pasted_code"
+                        )
                     )
 
                 if result:
@@ -1772,7 +1674,7 @@ optimizations.</p>
 
                 st.caption(
                     "Showing results for the last analyzed code. "
-                    "Select Analyze Code to analyze the current text."
+                    "Select Analyze code to analyze the current text."
                 )
 
             display_results(
@@ -1789,44 +1691,46 @@ optimizations.</p>
             )
 
 
-# ==========================================
+# ==========================================================
 # FOOTER
-# ==========================================
+# ==========================================================
 
 def render_footer():
 
     st.markdown(
         '<div class="site-footer">'
         '<div><h5>CodeInsight</h5>'
-        '<p>Multi-language code analysis. Understand source code, '
-        'estimate complexity, and explore possible optimizations.</p></div>'
+        '<p>Understand your code, estimate its complexity, and explore '
+        'improvements in any supported language.</p></div>'
         '<div><h5>Analysis</h5>'
         '<p>Code structure<br>Code quality<br>Complexity estimates<br>'
         'Explanation and optimization</p></div>'
+        '<div><h5>Input</h5>'
+        '<p>GitHub repositories<br>Source files<br>ZIP archives<br>'
+        'Pasted code</p></div>'
         '<div><h5>Built with</h5>'
         '<p>Streamlit<br>FastAPI<br>Python AST and Ruff<br>'
         'Google Gemini</p></div>'
         '</div>'
-        f'<div class="footer-bottom">{date.today().year} CodeInsight'
-        ' | Automatic Code Analysis System</div>',
+        f'<div class="footer-bottom"><span>{date.today().year} '
+        'CodeInsight</span>'
+        '<span>Your code is analyzed as text and never executed.</span>'
+        '</div>',
         unsafe_allow_html=True
     )
 
 
-# ==========================================
+# ==========================================================
 # PAGE ROUTER
-# ==========================================
+# ==========================================================
 
 render_navbar()
 
 current_page = st.session_state["current_page"]
 
 if current_page == "About":
-
     render_about()
-
 else:
-
     render_analyze()
 
 render_footer()
