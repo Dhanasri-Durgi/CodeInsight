@@ -308,7 +308,7 @@ def detect_bugs(source_code: str, language="Python"):
 
         return validate_gemini_result(result)
 
-    except Exception as error:
+        except Exception as error:
 
         print(
             f"GEMINI BUG DETECTION ERROR ({language}):",
@@ -316,6 +316,5 @@ def detect_bugs(source_code: str, language="Python"):
         )
 
         return empty_result(
-            "Bug detection is temporarily unavailable. "
-            "Please try again later."
+            f"Bug detection failed ({type(error).__name__}): {error}"
         )
