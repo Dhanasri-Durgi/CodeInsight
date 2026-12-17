@@ -283,10 +283,9 @@ def pill(text, kind="neutral"):
 
 
 def readable_column():
-    """Create a readable-width content column."""
+    """Use the full width of the page for text."""
 
-    column, _ = st.columns([3, 1])
-    return column
+    return st.container()
 
 
 # ==========================================================
@@ -436,6 +435,12 @@ def display_explanation(explanation):
 # CODE OPTIMIZATION
 # ==========================================================
 
+# ==========================================================
+# CODE OPTIMIZATION
+# Replace the whole existing display_optimization() function
+# in views/ai_panel.py with this one.
+# ==========================================================
+
 def display_optimization(
     optimization,
     original_code,
@@ -443,11 +448,11 @@ def display_optimization(
     file_key,
     language
 ):
-    """Display optimized code, changes and download option."""
+    """Display a side-by-side comparison, the reasoning and a download."""
 
     report_heading(
         "Code optimization",
-        "Review the changes before using the new code."
+        "Compare your original code with the optimized version."
     )
 
     if not optimization:
@@ -459,56 +464,57 @@ def display_optimization(
         return
 
     optimized_code = optimization.get("optimized_code", "")
-    changes = optimization.get("changes") or []
 
     if not optimized_code:
         st.info("No optimized code was returned.")
         return
 
-    with readable_column():
-
-        st.write(
-            optimization.get(
-                "summary",
-                "No summary available."
-            )
-        )
-
-        if changes:
-            st.markdown("**Changes**")
-            display_bullets(changes)
-        else:
-            st.info("No specific improvements were reported.")
-
     code_language = highlight_language(language)
 
-    optimized_tab, compare_tab = st.tabs(
-        ["Optimized code", "Compare with original"]
-    )
+    # ------------------------------------------------------
+    # Comparison (the only code section)
+    # ------------------------------------------------------
 
-    with optimized_tab:
+    col1, col2 = st.columns(2, gap="medium")
+
+    with col1:
+        st.markdown("**Original**")
+        st.code(
+            original_code,
+            language=code_language
+        )
+
+    with col2:
+        st.markdown("**Optimized**")
         st.code(
             optimized_code,
             language=code_language
         )
 
-    with compare_tab:
+    # ------------------------------------------------------
+    # Explanation that justifies the changes
+    # ------------------------------------------------------
 
-        col1, col2 = st.columns(2)
+    summary = optimization.get("summary")
+    changes = optimization.get("changes") or []
 
-        with col1:
-            st.markdown("**Original**")
-            st.code(
-                original_code,
-                language=code_language
-            )
+    report_heading(
+        "Why these changes",
+        "What was improved and the reason behind each change."
+    )
 
-        with col2:
-            st.markdown("**Optimized**")
-            st.code(
-                optimized_code,
-                language=code_language
-            )
+    # The key gives this container the CSS class
+    # st-key-opt_explanation, which justifies the text.
+    with st.container(key="opt_explanation"):
+
+        if summary:
+            st.markdown(summary)
+
+        if changes:
+            display_bullets(changes)
+
+        if not summary and not changes:
+            st.info("No explanation was provided for these changes.")
 
     st.download_button(
         label="Download optimized code",
@@ -527,7 +533,6 @@ def display_optimization(
         "Review and test it before using it. "
         "Your original source code remains unchanged."
     )
-
 
 # ==========================================================
 # CODE ASSISTANT

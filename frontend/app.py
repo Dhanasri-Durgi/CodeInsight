@@ -350,6 +350,16 @@ h1, h2, h3, h4, h5 {
     gap: 8px 16px;
 }
 
+/* ---------- Justified explanation text ---------- */
+
+.st-key-opt_explanation p,
+.st-key-opt_explanation li,
+[class*="st-key-ai_text"] p,
+[class*="st-key-ai_text"] li {
+    text-align: justify;
+    line-height: 1.7;
+}
+
 /* ---------- Notes ---------- */
 
 .note {
