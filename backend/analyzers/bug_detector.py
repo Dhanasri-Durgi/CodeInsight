@@ -277,27 +277,16 @@ def detect_bugs(source_code: str, language="Python"):
     """
 
     if not source_code or not source_code.strip():
-
-        return empty_result(
-            "Please provide source code."
-        )
+        return empty_result("Please provide source code.")
 
     language = str(language or "Unknown").strip()
 
-    # --------------------------------------
-    # PYTHON: USE RUFF
-    # --------------------------------------
-
+    # Python: use Ruff
     if language.lower() in ("python", "py", "python3"):
-
         return detect_python_bugs(source_code)
 
-    # --------------------------------------
-    # OTHER LANGUAGES: USE GEMINI
-    # --------------------------------------
-
+    # Other languages: use Gemini
     try:
-
         # Import inside the function to avoid circular imports.
         from backend.services.ai_service import detect_code_bugs
 
@@ -308,8 +297,7 @@ def detect_bugs(source_code: str, language="Python"):
 
         return validate_gemini_result(result)
 
-        except Exception as error:
-
+    except Exception as error:
         print(
             f"GEMINI BUG DETECTION ERROR ({language}):",
             repr(error)
