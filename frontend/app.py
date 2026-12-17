@@ -628,9 +628,7 @@ def display_results(data, key_prefix):
 
     ast_result = data.get("ast_analysis") if python_file else None
     bug_result = data.get("bug_analysis")
-    st.write("DEBUG keys:", list(data.keys()))
-    st.write("DEBUG API_BASE:", API_BASE)
-
+    
     meta = pill(language)
 
     if ast_result:
