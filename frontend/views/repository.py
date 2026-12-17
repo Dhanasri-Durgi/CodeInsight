@@ -444,6 +444,11 @@ def display_static_analysis(selected_data):
 # REPOSITORY SUMMARY
 # ==========================================================
 
+
+# ==========================================================
+# REPOSITORY SUMMARY
+# ==========================================================
+
 def display_repository_summary(data):
 
     repository = data.get("repository") or {}
@@ -458,7 +463,9 @@ def display_repository_summary(data):
         level=2
     )
 
-    col1, col2, col3, col4, col5 = st.columns(5)
+    # Display only the three required metrics.
+
+    col1, col2, col3 = st.columns(3)
 
     col1.metric(
         "Files analyzed",
@@ -475,42 +482,7 @@ def display_repository_summary(data):
         summary.get("invalid_python_files", 0)
     )
 
-    col4.metric(
-        "Total bug issues",
-        summary.get("total_bug_issues", 0)
-    )
-
-    col5.metric(
-        "Complexity analyses",
-        summary.get("complexity_files_analyzed", 0)
-    )
-
-    # Complexity status.
-
-    not_applicable = summary.get(
-        "complexity_not_applicable_files",
-        0
-    )
-
-    if not_applicable > 0:
-
-        st.info(
-            f"Complexity analysis is not applicable "
-            f"to {not_applicable} file(s), such as "
-            "HTML, CSS and configuration files."
-        )
-
-    complexity_failed = summary.get(
-        "complexity_files_failed",
-        0
-    )
-
-    if complexity_failed > 0:
-
-        st.warning(
-            f"Complexity analysis failed for "
-            f"{complexity_failed} file(s)."
-        )
+    # Bug detection status.
 
     bug_failed = summary.get(
         "bug_detection_files_failed",
@@ -523,6 +495,8 @@ def display_repository_summary(data):
             f"Bug detection failed for "
             f"{bug_failed} file(s)."
         )
+
+    # File summary.
 
     st.caption(
         f"{summary.get('total_supported_files_found', 0)} "
