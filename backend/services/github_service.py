@@ -3,6 +3,7 @@ import os
 import base64
 import requests
 
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import urlparse, quote
@@ -13,35 +14,47 @@ from backend.analyzers.language_detector import (
     is_generated_file,
 )
 
-load_dotenv()
+
+# ==========================================================
+# ENVIRONMENT CONFIGURATION
+# ==========================================================
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+ENV_FILE = PROJECT_ROOT / ".env"
+
+load_dotenv(dotenv_path=ENV_FILE)
+
+# Also support a .env file inside the backend directory.
+BACKEND_ENV_FILE = PROJECT_ROOT / "backend" / ".env"
+
+if BACKEND_ENV_FILE.exists():
+    load_dotenv(dotenv_path=BACKEND_ENV_FILE)
 
 
-# ==========================================
+# ==========================================================
 # GITHUB CONFIGURATION
-# ==========================================
+# ==========================================================
 
 GITHUB_API = "https://api.github.com"
 RAW_GITHUB = "https://raw.githubusercontent.com"
 
-# File size limits
 MAX_FILE_SIZE = 100 * 1024
 MAX_TOTAL_SIZE = 10 * 1024 * 1024
 
-# Maximum files analyzed per repository
 MAX_FILES_TO_FETCH = 30
-
-# Parallel downloads
 DOWNLOAD_WORKERS = 8
+
+REQUEST_TIMEOUT = 30
 
 ALLOWED_HOSTS = {
     "github.com",
-    "www.github.com"
+    "www.github.com",
 }
 
 
-# ==========================================
+# ==========================================================
 # DIRECTORIES TO IGNORE
-# ==========================================
+# ==========================================================
 
 IGNORED_DIRECTORIES = {
     ".git",
@@ -60,13 +73,65 @@ IGNORED_DIRECTORIES = {
     ".next",
     ".nuxt",
     "target",
-    "vendor"
+    "vendor",
 }
 
 
-# ==========================================
+# ==========================================================
+# GITHUB AUTHENTICATION
+# ==========================================================
+
+def get_github_token():
+    """Return the configured GitHub token."""
+
+    return os.getenv("GITHUB_TOKEN", "").strip()
+
+
+def get_github_headers():
+    """Create authenticated GitHub API headers."""
+
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "CodeInsight",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+    token = get_github_token()
+
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    return headers
+
+
+def get_github_status():
+    """
+    Return current GitHub API authentication and rate-limit status.
+    """
+
+    response = requests.get(
+        f"{GITHUB_API}/rate_limit",
+        headers=get_github_headers(),
+        timeout=REQUEST_TIMEOUT,
+    )
+
+    if response.status_code == 401:
+        raise ValueError(
+            "GitHub authentication failed. "
+            "Your GITHUB_TOKEN is invalid or expired."
+        )
+
+    if response.status_code in (403, 429):
+        raise ValueError(describe_rate_limit(response))
+
+    response.raise_for_status()
+
+    return response.json()
+
+
+# ==========================================================
 # GITHUB URL VALIDATION
-# ==========================================
+# ==========================================================
 
 def parse_github_url(repo_url: str):
     """Validate GitHub URL and extract owner and repository."""
@@ -107,42 +172,23 @@ def parse_github_url(repo_url: str):
         )
 
     owner, repo = parts
+
     repo = repo.removesuffix(".git")
 
     if not owner or not repo:
         raise ValueError(
-            "Invalid GitHub repository URL."
+            "Invalid repository URL."
         )
 
     return owner, repo
 
 
-# ==========================================
-# GITHUB AUTHENTICATION
-# ==========================================
-
-def get_github_headers():
-    """Create GitHub API headers."""
-
-    headers = {
-        "Accept": "application/vnd.github+json",
-        "User-Agent": "CodeInsight"
-    }
-
-    token = os.getenv("GITHUB_TOKEN")
-
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-
-    return headers
-
-
-# ==========================================
+# ==========================================================
 # RATE LIMIT HANDLING
-# ==========================================
+# ==========================================================
 
 def describe_rate_limit(response):
-    """Build a clear message for a 403 response."""
+    """Build a meaningful GitHub API error message."""
 
     remaining = response.headers.get(
         "X-RateLimit-Remaining"
@@ -152,6 +198,10 @@ def describe_rate_limit(response):
         "X-RateLimit-Reset"
     )
 
+    token = get_github_token()
+
+    message = ""
+
     if remaining == "0":
 
         message = "GitHub API rate limit reached."
@@ -160,63 +210,106 @@ def describe_rate_limit(response):
 
             reset_time = datetime.fromtimestamp(
                 int(reset),
-                tz=timezone.utc
+                tz=timezone.utc,
             ).strftime("%H:%M UTC")
 
             message += (
                 f" The limit resets at {reset_time}."
             )
 
-        if not os.getenv("GITHUB_TOKEN"):
+        if not token:
 
             message += (
-                " Add a GITHUB_TOKEN to the .env file "
-                "to raise the limit."
+                " Add GITHUB_TOKEN to your project-root "
+                ".env file to increase the API limit."
+            )
+
+        else:
+
+            message += (
+                " Your authenticated API limit has been reached. "
+                "Please wait until it resets."
             )
 
         return message
 
+    if response.status_code == 429:
+
+        return (
+            "GitHub is temporarily limiting API requests. "
+            "Please wait before trying again."
+        )
+
+    if response.headers.get("Retry-After"):
+
+        return (
+            "GitHub temporarily restricted requests. "
+            "Please retry after "
+            f"{response.headers.get('Retry-After')} seconds."
+        )
+
     return (
         "GitHub denied access to this repository. "
-        "It may be private or restricted."
+        "Check repository permissions and token access."
     )
 
 
-# ==========================================
+# ==========================================================
 # GITHUB API REQUEST
-# ==========================================
+# ==========================================================
+
+class GitHubRateLimitError(ValueError):
+    """Raised when GitHub API rate limits are exhausted."""
+
 
 def github_get(url: str):
-    """Send request to GitHub API and handle errors."""
+    """Send an authenticated GitHub API request."""
 
     try:
 
         response = requests.get(
             url,
             headers=get_github_headers(),
-            timeout=30
+            timeout=REQUEST_TIMEOUT,
         )
 
-        if response.status_code == 404:
-            raise ValueError(
-                "Repository not found or you do not "
-                "have permission to access it."
-            )
-
         if response.status_code == 401:
+
             raise ValueError(
                 "GitHub authentication failed. "
-                "Check your GitHub token."
+                "Check whether your GITHUB_TOKEN is valid "
+                "and has not expired."
+            )
+
+        if response.status_code == 404:
+
+            raise ValueError(
+                "Repository not found or you do not have "
+                "permission to access it. "
+                "For private repositories, check your token permissions."
             )
 
         if response.status_code in (403, 429):
-            raise ValueError(
-                describe_rate_limit(response)
-            )
+
+            message = describe_rate_limit(response)
+
+            if response.headers.get(
+                "X-RateLimit-Remaining"
+            ) == "0" or response.status_code == 429:
+
+                raise GitHubRateLimitError(message)
+
+            raise ValueError(message)
 
         response.raise_for_status()
 
-        return response.json()
+        try:
+            return response.json()
+
+        except ValueError:
+            raise ValueError(
+                "GitHub returned an invalid API response."
+            )
 
     except requests.exceptions.Timeout:
 
@@ -224,29 +317,36 @@ def github_get(url: str):
             "GitHub request timed out. Please try again."
         )
 
-    except requests.exceptions.RequestException:
+    except requests.exceptions.ConnectionError:
 
         raise ValueError(
-            "Unable to communicate with GitHub. "
-            "Please try again."
+            "Unable to connect to GitHub. "
+            "Check your internet connection."
+        )
+
+    except requests.exceptions.RequestException as exc:
+
+        raise ValueError(
+            f"Unable to communicate with GitHub: {exc}"
         )
 
 
-# ==========================================
+# ==========================================================
 # FILE DOWNLOAD
-# ==========================================
+# ==========================================================
 
 def download_file(
     owner: str,
     repo: str,
     branch: str,
-    item: dict
+    item: dict,
 ):
     """
-    Download one source file as text.
+    Download source code as text.
 
-    Try raw.githubusercontent.com first.
-    Use GitHub blob API as a fallback.
+    First attempts raw.githubusercontent.com.
+    Falls back to the GitHub blob API.
+    Supports private repositories using authentication.
     """
 
     raw_url = (
@@ -260,7 +360,7 @@ def download_file(
         response = requests.get(
             raw_url,
             headers=get_github_headers(),
-            timeout=30
+            timeout=REQUEST_TIMEOUT,
         )
 
         if response.status_code == 200:
@@ -269,10 +369,25 @@ def download_file(
                 "utf-8-sig"
             )
 
-    except requests.exceptions.RequestException:
+        if response.status_code == 401:
+
+            raise ValueError(
+                "GitHub authentication failed while downloading "
+                f"{item['path']}."
+            )
+
+    except requests.exceptions.Timeout:
+
         pass
 
-    # Fallback: GitHub blob API
+    except requests.exceptions.RequestException:
+
+        pass
+
+    # ------------------------------------------------------
+    # FALLBACK: GITHUB BLOB API
+    # ------------------------------------------------------
+
     blob_url = (
         f"{GITHUB_API}/repos/{owner}/{repo}/"
         f"git/blobs/{item['sha']}"
@@ -283,23 +398,32 @@ def download_file(
     if blob_data.get("encoding") != "base64":
 
         raise ValueError(
-            "Unsupported file encoding."
+            f"Unsupported encoding for file {item['path']}."
         )
 
-    decoded_content = base64.b64decode(
-        blob_data["content"]
-    )
+    try:
 
-    return decoded_content.decode("utf-8-sig")
+        decoded_content = base64.b64decode(
+            blob_data["content"],
+            validate=True,
+        )
+
+        return decoded_content.decode("utf-8-sig")
+
+    except (ValueError, UnicodeDecodeError):
+
+        raise ValueError(
+            f"Unable to decode source file: {item['path']}."
+        )
 
 
 def safe_download(
     owner: str,
     repo: str,
     branch: str,
-    item: dict
+    item: dict,
 ):
-    """Return file text or None if the file cannot be read."""
+    """Return file text or None if an individual file cannot be read."""
 
     try:
 
@@ -307,21 +431,25 @@ def safe_download(
             owner,
             repo,
             branch,
-            item
+            item,
         )
+
+    except GitHubRateLimitError:
+
+        raise
 
     except (
         ValueError,
         UnicodeDecodeError,
-        KeyError
+        KeyError,
     ):
 
         return None
 
 
-# ==========================================
+# ==========================================================
 # FILE FILTERING
-# ==========================================
+# ==========================================================
 
 def is_ignored_path(path: str):
     """Check whether a file belongs to an ignored directory."""
@@ -339,8 +467,7 @@ def is_ignored_path(path: str):
 
 def is_supported_source_file(path: str):
     """
-    Check whether the filename belongs to a language
-    supported by language_detector.py.
+    Check whether a filename belongs to a supported language.
     """
 
     if is_ignored_path(path):
@@ -354,15 +481,21 @@ def is_supported_source_file(path: str):
     return language is not None
 
 
-# ==========================================
+# ==========================================================
 # FETCH GITHUB REPOSITORY FILES
-# ==========================================
+# ==========================================================
 
 def fetch_repository_files(repo_url: str):
     """
     Fetch supported source files from a GitHub repository.
 
-    Supports languages configured in language_detector.py.
+    Features:
+    - Public and private repository support.
+    - Multi-language source detection.
+    - Authenticated GitHub API requests.
+    - Rate-limit handling.
+    - File size restrictions.
+    - Parallel file downloads.
 
     Repository source code is downloaded as text.
     It is never executed.
@@ -370,9 +503,9 @@ def fetch_repository_files(repo_url: str):
 
     owner, repo = parse_github_url(repo_url)
 
-    # --------------------------------------
-    # 1. Fetch repository information
-    # --------------------------------------
+    # ------------------------------------------------------
+    # 1. FETCH REPOSITORY INFORMATION
+    # ------------------------------------------------------
 
     repo_info = github_get(
         f"{GITHUB_API}/repos/{owner}/{repo}"
@@ -388,9 +521,9 @@ def fetch_repository_files(repo_url: str):
             "Could not identify the repository's default branch."
         )
 
-    # --------------------------------------
-    # 2. Fetch repository file tree
-    # --------------------------------------
+    # ------------------------------------------------------
+    # 2. FETCH REPOSITORY FILE TREE
+    # ------------------------------------------------------
 
     tree_url = (
         f"{GITHUB_API}/repos/{owner}/{repo}/git/trees/"
@@ -408,11 +541,12 @@ def fetch_repository_files(repo_url: str):
 
     tree = tree_data.get("tree", [])
 
-    # --------------------------------------
-    # 3. Identify supported source files
-    # --------------------------------------
+    # ------------------------------------------------------
+    # 3. IDENTIFY SUPPORTED SOURCE FILES
+    # ------------------------------------------------------
 
     supported_files = []
+
     skipped_by_size = 0
     python_files_found = 0
     unsupported_files = 0
@@ -424,7 +558,6 @@ def fetch_repository_files(repo_url: str):
 
         path = item.get("path", "")
 
-        # Ignore unsupported languages and generated files.
         if not is_supported_source_file(path):
 
             unsupported_files += 1
@@ -433,22 +566,21 @@ def fetch_repository_files(repo_url: str):
         language = language_from_filename(path)
 
         if language == "Python":
+
             python_files_found += 1
 
-        # Ignore empty files.
         size = item.get("size", 0)
 
         if size == 0:
             continue
 
-        # Skip files larger than the individual limit.
         if size > MAX_FILE_SIZE:
 
             skipped_by_size += 1
             continue
 
-        # Keep detected language for later processing.
         item = item.copy()
+
         item["language"] = language
 
         supported_files.append(item)
@@ -464,22 +596,22 @@ def fetch_repository_files(repo_url: str):
             "in this repository."
         )
 
-    # --------------------------------------
-    # 4. Apply file-count limit
-    # --------------------------------------
+    # ------------------------------------------------------
+    # 4. APPLY FILE COUNT LIMIT
+    # ------------------------------------------------------
 
     skipped_by_file_limit = max(
         0,
-        len(supported_files) - MAX_FILES_TO_FETCH
+        len(supported_files) - MAX_FILES_TO_FETCH,
     )
 
     candidates = supported_files[
         :MAX_FILES_TO_FETCH
     ]
 
-    # --------------------------------------
-    # 5. Apply total download-size limit
-    # --------------------------------------
+    # ------------------------------------------------------
+    # 5. APPLY TOTAL DOWNLOAD SIZE LIMIT
+    # ------------------------------------------------------
 
     selected = []
 
@@ -499,9 +631,16 @@ def fetch_repository_files(repo_url: str):
 
         total_size += file_size
 
-    # --------------------------------------
-    # 6. Download files in parallel
-    # --------------------------------------
+    if not selected:
+
+        raise ValueError(
+            "No files could be selected within the "
+            "repository download size limit."
+        )
+
+    # ------------------------------------------------------
+    # 6. DOWNLOAD FILES IN PARALLEL
+    # ------------------------------------------------------
 
     with ThreadPoolExecutor(
         max_workers=DOWNLOAD_WORKERS
@@ -513,15 +652,15 @@ def fetch_repository_files(repo_url: str):
                     owner,
                     repo,
                     default_branch,
-                    item
+                    item,
                 ),
-                selected
+                selected,
             )
         )
 
-    # --------------------------------------
-    # 7. Prepare downloaded file results
-    # --------------------------------------
+    # ------------------------------------------------------
+    # 7. PREPARE DOWNLOADED FILE RESULTS
+    # ------------------------------------------------------
 
     fetched_files = []
 
@@ -529,7 +668,7 @@ def fetch_repository_files(repo_url: str):
 
     for item, content in zip(
         selected,
-        contents
+        contents,
     ):
 
         if content is None:
@@ -538,10 +677,15 @@ def fetch_repository_files(repo_url: str):
             continue
 
         fetched_files.append({
+
             "path": item["path"],
+
             "code": content,
+
             "size": item.get("size", 0),
-            "language": item["language"]
+
+            "language": item["language"],
+
         })
 
     if not fetched_files:
@@ -550,9 +694,9 @@ def fetch_repository_files(repo_url: str):
             "Unable to fetch any readable supported source files."
         )
 
-    # --------------------------------------
-    # 8. Return repository information
-    # --------------------------------------
+    # ------------------------------------------------------
+    # 8. RETURN REPOSITORY INFORMATION
+    # ------------------------------------------------------
 
     return {
 
@@ -562,7 +706,7 @@ def fetch_repository_files(repo_url: str):
 
         "default_branch": default_branch,
 
-        # New multi-language statistics
+        # Repository statistics
         "total_files_found": len(supported_files),
 
         "total_supported_files_found": len(supported_files),
@@ -571,7 +715,7 @@ def fetch_repository_files(repo_url: str):
 
         "unsupported_files_skipped": unsupported_files,
 
-        # Existing response fields
+        # Download statistics
         "files_fetched": len(fetched_files),
 
         "files_skipped_by_file_limit":
@@ -586,5 +730,7 @@ def fetch_repository_files(repo_url: str):
         "files_skipped_by_download_error":
             skipped_by_download_error,
 
-        "files": fetched_files
+        # Downloaded source files
+        "files": fetched_files,
+
     }
