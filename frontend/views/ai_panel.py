@@ -505,7 +505,7 @@ def display_optimization(
 
     # The key gives this container the CSS class
     # st-key-opt_explanation, which justifies the text.
-    with st.container(key="opt_explanation"):
+    with st.container():
 
         if summary:
             st.markdown(summary)
